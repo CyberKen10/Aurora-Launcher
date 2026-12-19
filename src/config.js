@@ -1,0 +1,43 @@
+'use strict';
+
+const { app } = require('electron');
+const fs = require('fs');
+const path = require('path');
+
+const DEFAULTS = {
+  folders: [],
+  overrides: {}, // id -> { name, cover, hero, hidden }
+  lastPlayed: {}, // id -> timestamp
+  sound: true,
+  fullscreen: true
+};
+
+let cache = null;
+
+function file() {
+  return path.join(app.getPath('userData'), 'config.json');
+}
+
+function get() {
+  if (cache) return cache;
+  try {
+    cache = { ...DEFAULTS, ...JSON.parse(fs.readFileSync(file(), 'utf8')) };
+  } catch {
+    cache = JSON.parse(JSON.stringify(DEFAULTS));
+  }
+  return cache;
+}
+
+function update(fn) {
+  const c = get();
+  fn(c);
+  try {
+    fs.mkdirSync(path.dirname(file()), { recursive: true });
+    fs.writeFileSync(file(), JSON.stringify(c, null, 2));
+  } catch (e) {
+    console.error('No se pudo guardar la configuración:', e);
+  }
+  return c;
+}
+
+module.exports = { get, update };

@@ -1,0 +1,28 @@
+'use strict';
+
+const { contextBridge, ipcRenderer } = require('electron');
+
+const on = (channel) => (cb) => {
+  const handler = (_e, data) => cb(data);
+  ipcRenderer.on(channel, handler);
+  return () => ipcRenderer.removeListener(channel, handler);
+};
+
+contextBridge.exposeInMainWorld('aurora', {
+  getState: () => ipcRenderer.invoke('get-state'),
+  getGames: () => ipcRenderer.invoke('get-games'),
+  addFolder: () => ipcRenderer.invoke('add-folder'),
+  removeFolder: (folder) => ipcRenderer.invoke('remove-folder', folder),
+  getIcon: (id) => ipcRenderer.invoke('get-icon', id),
+  pickImage: (id, kind) => ipcRenderer.invoke('pick-image', { id, kind }),
+  renameGame: (id, name) => ipcRenderer.invoke('rename-game', { id, name }),
+  setHidden: (id, hidden) => ipcRenderer.invoke('set-hidden', { id, hidden }),
+  setSetting: (key, value) => ipcRenderer.invoke('set-setting', { key, value }),
+  launch: (id) => ipcRenderer.invoke('launch', id),
+  openFolder: (id) => ipcRenderer.invoke('open-folder', id),
+  minimize: () => ipcRenderer.invoke('minimize'),
+  quit: () => ipcRenderer.invoke('quit'),
+  onGameExited: on('game-exited'),
+  onWindowRestored: on('window-restored'),
+  onWindowFocused: on('window-focused')
+});

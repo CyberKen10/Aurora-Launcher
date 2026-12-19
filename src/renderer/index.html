@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; img-src 'self' data: blob: aurora-file: https://*.steamstatic.com https://steamcdn-a.akamaihd.net; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:;">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Aurora Launcher</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="booting">
+
+  <!-- Fondo: dos capas que se funden entre sí al cambiar de juego -->
+  <div id="bg" aria-hidden="true">
+    <div class="bg-layer" id="bgA"></div>
+    <div class="bg-layer" id="bgB"></div>
+    <div class="bg-shade"></div>
+  </div>
+
+  <!-- Pantalla de inicio -->
+  <main id="home" aria-label="Inicio">
+    <header id="topbar">
+      <nav class="tabs" aria-label="Secciones">
+        <button class="tab active" id="tabGames" data-zone="top">Juegos</button>
+        <button class="tab" id="tabLibrary" data-zone="top">Biblioteca</button>
+      </nav>
+      <div class="top-right">
+        <button class="icon-btn" id="btnSearch" data-zone="top" aria-label="Buscar">
+          <svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>
+        </button>
+        <button class="icon-btn" id="btnSettings" data-zone="top" aria-label="Ajustes">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg>
+        </button>
+        <div class="avatar" aria-hidden="true"></div>
+        <time id="clock">--:--</time>
+      </div>
+    </header>
+
+    <section id="rowWrap" aria-label="Tus juegos">
+      <div id="row" role="listbox" aria-orientation="horizontal"></div>
+    </section>
+
+    <section id="details" aria-live="polite">
+      <div id="titleArea">
+        <img id="gameLogo" alt="">
+        <h1 id="gameTitle"></h1>
+      </div>
+      <div class="actions">
+        <button id="btnPlay" class="btn-play" data-zone="actions">Jugar</button>
+        <button id="btnMore" class="btn-round" data-zone="actions" aria-label="Más opciones">
+          <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>
+        </button>
+      </div>
+      <div id="cards">
+        <div class="card"><span class="card-label">Última partida</span><span class="card-value" id="cardLast">—</span></div>
+        <div class="card"><span class="card-label">Se abre con</span><span class="card-value" id="cardType">—</span></div>
+        <div class="card"><span class="card-label">Carpeta</span><span class="card-value" id="cardSource">—</span></div>
+      </div>
+    </section>
+
+    <section id="empty" hidden>
+      <div class="empty-card">
+        <h2>Bienvenido</h2>
+        <p>Elige la carpeta donde tienes instalados tus juegos.<br>
+          Puede ser una carpeta con subcarpetas de juegos, una carpeta con accesos directos
+          o tu biblioteca de Steam (<code>steamapps\common</code>).</p>
+        <button id="btnAddFirst" class="btn-play" data-zone="empty">Elegir carpeta</button>
+      </div>
+    </section>
+
+    <footer id="hints" aria-hidden="true">
+      <span><kbd>Enter</kbd> Jugar</span>
+      <span><kbd>Tab</kbd> Opciones</span>
+      <span><kbd>Esc</kbd> Atrás</span>
+    </footer>
+  </main>
+
+  <!-- Biblioteca (todos los juegos) -->
+  <section id="library" class="overlay" hidden aria-label="Biblioteca">
+    <div class="lib-head">
+      <h2>Biblioteca de juegos</h2>
+      <input id="search" type="search" placeholder="Buscar juego…" autocomplete="off" spellcheck="false">
+      <span id="libCount"></span>
+    </div>
+    <div id="grid" role="listbox"></div>
+  </section>
+
+  <!-- Menú de opciones del juego -->
+  <div id="menu" class="menu" hidden role="menu"></div>
+
+  <!-- Ajustes -->
+  <aside id="settings" class="sheet" hidden aria-label="Ajustes">
+    <h2>Ajustes</h2>
+    <h3>Carpetas de juegos</h3>
+    <ul id="folderList"></ul>
+    <div class="sheet-buttons">
+      <button class="btn-pill" id="btnAddFolder">Añadir carpeta</button>
+      <button class="btn-pill" id="btnRescan">Volver a escanear</button>
+    </div>
+    <h3>Preferencias</h3>
+    <label class="toggle"><input type="checkbox" id="optSound"><span>Sonidos de la interfaz</span></label>
+    <label class="toggle"><input type="checkbox" id="optFullscreen"><span>Pantalla completa</span></label>
+    <h3>Ventana</h3>
+    <div class="sheet-buttons">
+      <button class="btn-pill" id="btnMinimize">Minimizar</button>
+      <button class="btn-pill danger" id="btnQuit">Salir</button>
+    </div>
+    <p class="hint">Atajo para volver al launcher desde un juego: <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Inicio</kbd></p>
+    <p class="hint" id="version"></p>
+  </aside>
+
+  <!-- Pantalla de carga del juego -->
+  <section id="splash" aria-hidden="true">
+    <div id="splashImg"></div>
+    <div class="splash-shade"></div>
+    <div id="splashInfo">
+      <img id="splashLogo" alt="">
+      <div id="splashTitle"></div>
+    </div>
+    <div id="loader">
+      <span class="loader-ring"></span>
+      <span id="loaderText">Cargando</span>
+    </div>
+  </section>
+
+  <!-- Animación de arranque -->
+  <section id="boot" aria-hidden="true">
+    <div class="boot-aurora"></div>
+    <div class="boot-word">AURORA</div>
+  </section>
+
+  <div id="flash" aria-hidden="true"></div>
+  <div id="toast" role="status" hidden></div>
+
+  <script src="sounds.js"></script>
+  <script src="demo.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
