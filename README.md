@@ -8,6 +8,10 @@ pantalla de carga y después se aparta suavemente para dejar paso al juego.
 
 ![Inicio](docs/inicio.png)
 
+| Información del juego | |
+|---|---|
+| ![Información del juego](docs/info-juego.png) | |
+
 | Pantalla de carga | Biblioteca |
 |---|---|
 | ![Carga](docs/carga.png) | ![Biblioteca](docs/biblioteca.png) |
@@ -44,6 +48,12 @@ Cada cambio que se sube a `main` se compila solo y se publica en
   casillas que se agrandan con rebote, fondo que se desliza en la dirección en
   la que te mueves, destello al pulsar Jugar, centro de control que sube desde
   abajo y difumina el inicio.
+- **Información de cada juego** (baja desde *Jugar* y la página sube, como el
+  panel de juego de la consola): descripción, géneros, fecha de lanzamiento,
+  desarrollador y editor, **clasificación por edad (PEGI/ESRB)**,
+  **valoración de los jugadores** en estrellas con el número de reseñas,
+  **Metascore**, **capturas** (se abren a pantalla completa), tiempo jugado,
+  última partida y **tu propia valoración** de 0 a 5 estrellas.
 - **Centro de control** (F1, tecla Inicio o botón central del mando): Inicio,
   Biblioteca, música (pausar / siguiente), Ajustes, Minimizar y Salir.
 - **Música del menú**: ambiente integrado (música generativa propia: pads
@@ -79,6 +89,21 @@ Para cada juego, el launcher busca (en este orden):
 
 También puedes elegir la imagen desde el menú **⋯** del juego. Si no hay
 imagen, usa el icono del `.exe` sobre un degradado con su color dominante.
+
+## De dónde sale la información de los juegos
+
+Se descarga de la tienda de Steam, en español cuando existe, y se guarda en
+caché (`%APPDATA%\Aurora Launcher\metadata.json`, se refresca cada dos semanas):
+
+- **Juegos de Steam**: por su AppID.
+- **Resto de juegos**: se buscan por nombre en la tienda y solo se aceptan si
+  el nombre coincide; si un juego se identifica, también se usan sus portadas,
+  fondo y logo oficiales cuando no tienes imágenes propias.
+- Si no encuentra un juego o encuentra el que no es, usa **⋯ → Buscar
+  información…** y escribe su nombre tal como aparece en la tienda.
+
+El tiempo jugado se cuenta para los juegos que el launcher abre directamente
+(`.exe` y accesos directos); los de Steam los cuenta Steam.
 
 ## Música y sonidos personalizados
 
@@ -116,6 +141,7 @@ Los que no pongas siguen usando el sonido integrado.
 | Jugar / aceptar | Enter | A / ✕ |
 | Atrás | Esc | B / ○ |
 | Opciones del juego | Tab | Options / Y / △ |
+| Información del juego | Flecha abajo desde *Jugar* (o rueda del ratón) | Abajo |
 | Centro de control | F1 o Inicio | Botón central / View / Share |
 | Buscar | Empieza a escribir | — |
 | Volver al launcher desde un juego | Ctrl + Alt + Inicio | — |
@@ -153,6 +179,7 @@ en `shell:startup`.
 src/
   main.js        proceso principal: ventana, lanzamiento de juegos, IPC
   scanner.js     detección de juegos, ejecutables, Steam y portadas
+  metadata.js    información de los juegos (tienda de Steam) con caché
   config.js      configuración en %APPDATA%\Aurora Launcher\config.json
   preload.js     API segura para la interfaz
   renderer/

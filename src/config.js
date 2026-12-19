@@ -6,8 +6,9 @@ const path = require('path');
 
 const DEFAULTS = {
   folders: [],
-  overrides: {}, // id -> { name, cover, hero, hidden }
+  overrides: {}, // id -> { name, cover, hero, hidden, userRating }
   lastPlayed: {}, // id -> timestamp
+  playtime: {},   // id -> milisegundos jugados
   sound: true,
   fullscreen: true,
   musicMode: 'builtin', // builtin | custom | off

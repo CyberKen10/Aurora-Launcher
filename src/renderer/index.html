@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'self'; img-src 'self' data: blob: aurora-file: https://*.steamstatic.com https://steamcdn-a.akamaihd.net; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:; media-src 'self' aurora-file: blob: data:;">
+        content="default-src 'self'; img-src 'self' data: blob: aurora-file: https://*.steamstatic.com https://steamcdn-a.akamaihd.net https://*.akamaihd.net; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:; media-src 'self' aurora-file: blob: data:;">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Aurora Launcher</title>
   <link rel="stylesheet" href="styles.css">
@@ -20,6 +20,7 @@
 
   <!-- Pantalla de inicio -->
   <main id="home" aria-label="Inicio">
+   <div id="homeScroll">
     <header id="topbar">
       <nav class="tabs" aria-label="Secciones">
         <button class="tab active" id="tabGames" data-zone="top">Juegos</button>
@@ -46,18 +47,58 @@
         <img id="gameLogo" alt="">
         <h1 id="gameTitle"></h1>
       </div>
+      <div id="metaLine" class="meta-line"></div>
       <div class="actions">
         <button id="btnPlay" class="btn-play" data-zone="actions">Jugar</button>
         <button id="btnMore" class="btn-round" data-zone="actions" aria-label="Más opciones">
           <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>
         </button>
       </div>
-      <div id="cards">
-        <div class="card"><span class="card-label">Última partida</span><span class="card-value" id="cardLast">—</span></div>
-        <div class="card"><span class="card-label">Se abre con</span><span class="card-value" id="cardType">—</span></div>
-        <div class="card"><span class="card-label">Carpeta</span><span class="card-value" id="cardSource">—</span></div>
+    </section>
+
+    <!-- Información del juego (se ve al bajar desde "Jugar") -->
+    <section id="hub" aria-label="Información del juego">
+      <div class="hub-row">
+        <article class="hcard hc-info" data-hub="info">
+          <h4>Información del juego</h4>
+          <p id="hubShort" class="clamp">Buscando información…</p>
+          <div id="hubGenres" class="chips"></div>
+        </article>
+        <article class="hcard hc-rating" data-hub="rating">
+          <h4>Valoración de los jugadores</h4>
+          <div class="rating-big"><span id="hubScore">—</span><div class="stars" id="hubStars"></div></div>
+          <p id="hubReviews" class="muted">Sin valoraciones</p>
+          <div id="hubMeta" class="mc" hidden></div>
+        </article>
+        <article class="hcard hc-you" data-hub="rate">
+          <h4>Tu actividad</h4>
+          <dl class="facts">
+            <dt>Última partida</dt><dd id="cardLast">—</dd>
+            <dt>Tiempo jugado</dt><dd id="cardTime">—</dd>
+            <dt>Tu valoración</dt><dd><div class="stars small" id="userStars"></div></dd>
+          </dl>
+          <p class="muted tiny" id="rateHint">Pulsa Enter para valorar</p>
+        </article>
+        <article class="hcard hc-age" data-hub="age">
+          <h4>Clasificación por edad</h4>
+          <div class="age-wrap"><div id="hubAge" class="age-badge none">?</div><p id="hubAgeDesc" class="muted">Sin clasificación</p></div>
+        </article>
+      </div>
+
+      <div class="hub-section" id="shotsSection">
+        <h3>Capturas</h3>
+        <div class="hub-shots" id="hubShots"></div>
+      </div>
+
+      <div class="hub-section">
+        <h3>Acerca de este juego</h3>
+        <article class="hcard hc-about" data-hub="about">
+          <p id="hubAbout" class="about">—</p>
+          <dl class="facts cols" id="hubFacts"></dl>
+        </article>
       </div>
     </section>
+   </div>
 
     <section id="empty" hidden>
       <div class="empty-card">
@@ -85,6 +126,12 @@
       <span id="libCount"></span>
     </div>
     <div id="grid" role="listbox"></div>
+  </section>
+
+  <!-- Visor de capturas -->
+  <section id="lightbox" hidden aria-label="Captura">
+    <img id="lightboxImg" alt="">
+    <div id="lightboxCount"></div>
   </section>
 
   <!-- Menú de opciones del juego -->

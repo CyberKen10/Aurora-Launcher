@@ -21,6 +21,8 @@ contextBridge.exposeInMainWorld('aurora', {
   launch: (id) => ipcRenderer.invoke('launch', id),
   openFolder: (id) => ipcRenderer.invoke('open-folder', id),
   getAudio: () => ipcRenderer.invoke('get-audio'),
+  getMeta: (id, opts = {}) => ipcRenderer.invoke('get-meta', { id, ...opts }),
+  rateGame: (id, rating) => ipcRenderer.invoke('rate-game', { id, rating }),
   pickMusic: (kind) => ipcRenderer.invoke('pick-music', kind),
   openSoundsFolder: () => ipcRenderer.invoke('open-sounds-folder'),
   minimize: () => ipcRenderer.invoke('minimize'),

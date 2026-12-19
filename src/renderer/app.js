@@ -19,10 +19,10 @@
     titleArea: $('#titleArea'),
     play: $('#btnPlay'),
     more: $('#btnMore'),
-    cards: $('#cards'),
+    hub: $('#hub'),
+    metaLine: $('#metaLine'),
     cardLast: $('#cardLast'),
-    cardType: $('#cardType'),
-    cardSource: $('#cardSource'),
+    cardTime: $('#cardTime'),
     empty: $('#empty'),
     library: $('#library'),
     grid: $('#grid'),
@@ -59,6 +59,11 @@
     lastDir: 1,
     ccIdx: 0,
     ccReturn: 'row',
+    meta: new Map(),
+    metaLoading: new Set(),
+    hubIdx: 0,
+    rating: null,
+    lightbox: null,
     audio: { musicMode: 'builtin', musicPath: null, musicVolume: 0.45, sfxVolume: 0.7, tracks: [], sfxFiles: {} },
     minimizedAt: 0,
     settings: { sound: true, fullscreen: true, folders: [] }
@@ -165,7 +170,8 @@
     if (a && a.promise) return a.promise;
     a = a || {};
     art.set(g.id, a);
-    const steam = g.steamAppId ? `${STEAM_CDN}/${g.steamAppId}` : null;
+    const appId = g.steamAppId || g.metaAppId;
+    const steam = appId ? `${STEAM_CDN}/${appId}` : null;
     a.promise = (async () => {
       const [cover, hero, logo, icon] = await Promise.all([
         firstImage([g.cover, steam && `${steam}/library_600x900.jpg`, steam && `${steam}/header.jpg`].filter(Boolean)),
@@ -351,7 +357,8 @@
       el.logo.removeAttribute('src');
       el.play.textContent = 'Abrir';
       el.more.style.visibility = 'hidden';
-      el.cards.style.opacity = '0';
+      el.metaLine.innerHTML = '';
+      el.hub.style.visibility = 'hidden';
       clearTimeout(bgTimer);
       bgTimer = setTimeout(() => setBackground('library', null, 'ambient', state.lastDir), 90);
       return;
@@ -369,11 +376,9 @@
     }
     el.play.textContent = 'Jugar';
     el.more.style.visibility = '';
-    el.cards.style.opacity = '1';
-    el.cardLast.textContent = relTime(g.lastPlayed);
-    el.cardType.textContent = TYPE_LABEL[g.type] || g.type;
-    el.cardSource.textContent = g.source || '—';
-    el.cardSource.title = g.source || '';
+    el.hub.style.visibility = '';
+    renderMeta(g);
+    loadMeta(g);
 
     clearTimeout(bgTimer);
     bgTimer = setTimeout(() => setBackground(...backgroundFor(g), animate ? state.lastDir : 0), animate ? 110 : 0);
@@ -440,6 +445,15 @@
     if (z === 'empty') $('#btnAddFirst').classList.add('focus');
     if (z === 'control') controlItems()[state.ccIdx]?.classList.add('focus');
     if (z === 'library') paintLibSel();
+    if (z === 'hub') {
+      const it = hubItems()[state.hubIdx];
+      if (it) {
+        it.classList.add('focus');
+        if (it.classList.contains('shot')) it.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+        if (state.hubIdx < 4) el.hub.scrollTop = 0;
+        else it.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      }
+    }
   }
 
   function handle(action) {
@@ -471,6 +485,7 @@
       if (action === 'left' && state.actionIdx > 0) { state.actionIdx--; paintFocus(); Sfx.play('move'); }
       else if (action === 'right' && state.actionIdx < items.length - 1) { state.actionIdx++; paintFocus(); Sfx.play('move'); }
       else if (action === 'up' || action === 'back') { setZone('row'); Sfx.play('move'); }
+      else if (action === 'down') openHub();
       else if (action === 'confirm') items[state.actionIdx]?.click();
       else if (action === 'menu' && currentGame()) openMenu(currentGame(), 'actions');
       return;
@@ -488,6 +503,8 @@
     }
 
     if (z === 'library') return handleLibrary(action);
+    if (z === 'hub') return handleHub(action);
+    if (z === 'lightbox') return handleLightbox(action);
     if (z === 'menu') return handleMenu(action);
     if (z === 'settings') return handleSettings(action);
   }
@@ -593,6 +610,9 @@
       ['Jugar', () => { closeMenu(); if (from === 'library') launchFromLibrary(g); else launch(g); }],
       ['Cambiar portada…', async () => { closeMenu(); await setImage(g, 'cover'); }],
       ['Cambiar imagen de fondo…', async () => { closeMenu(); await setImage(g, 'hero'); }],
+      ['Valorar…', () => { closeMenu(); if (from !== 'library') { openHub(); startRating(); } else { launchSelectAndRate(g); } }],
+      ['Ver información del juego', () => { closeMenu(); if (from === 'library') { closeLibrary(); selectGameById(g.id); } setZone('actions'); openHub(); }],
+      ['Buscar información…', () => searchInMenu(g)],
       ['Renombrar…', () => renameInMenu(g)],
       ['Abrir ubicación del archivo', () => { closeMenu(); api.openFolder(g.id); }],
       ['Ocultar de la biblioteca', async () => { closeMenu(); await api.setHidden(g.id, true); toast(`"${g.name}" ocultado`); await reload(); }]
@@ -626,7 +646,11 @@
 
   function closeMenu() {
     el.menu.hidden = true;
-    setZone(state.menuReturn === 'library' && !el.library.hidden ? 'library' : (state.menuReturn === 'actions' ? 'actions' : 'row'));
+    let z = state.menuReturn;
+    if (z === 'library' && el.library.hidden) z = 'row';
+    if (z === 'hub' && !el.body.classList.contains('hub-open')) z = 'actions';
+    if (!['library', 'actions', 'hub'].includes(z)) z = 'row';
+    setZone(z);
   }
 
   function handleMenu(action) {
@@ -636,6 +660,55 @@
     else if (action === 'down' && state.menuIdx < state.menuItems.length - 1) { state.menuIdx++; paintFocus(); Sfx.play('move'); }
     else if (action === 'confirm') { Sfx.play('select'); state.menuItems[state.menuIdx].click(); }
     else if (action === 'back' || action === 'menu') { Sfx.play('back'); closeMenu(); }
+  }
+
+  function launchSelectAndRate(g) {
+    closeLibrary();
+    selectGameById(g.id);
+    setZone('actions');
+    openHub();
+    startRating();
+  }
+
+  function searchInMenu(g) {
+    promptInMenu('Nombre del juego en la tienda de Steam', g.name, async (q) => {
+      toast('Buscando información…');
+      const data = await api.getMeta(g.id, { query: q, force: true }).catch(() => null);
+      state.meta.set(g.id, data);
+      applyMetaArt(g, data);
+      if (currentGame() === g) renderMeta(g);
+      toast(data ? `Información encontrada: ${data.storeName || g.name}` : 'No se encontró ese juego en la tienda');
+    });
+  }
+
+  function promptInMenu(label, initial, onSubmit) {
+    el.menu.innerHTML = '';
+    const input = document.createElement('input');
+    input.id = 'renameInput';
+    input.value = initial;
+    input.setAttribute('aria-label', label);
+    input.placeholder = label;
+    Object.assign(input.style, {
+      width: '44vh', height: '5vh', borderRadius: '1vh', border: '1px solid rgba(255,255,255,.3)',
+      background: 'rgba(255,255,255,.08)', color: '#fff', padding: '0 1.6vh', font: 'inherit', fontSize: '1.9vh', outline: 'none'
+    });
+    const lab = document.createElement('div');
+    lab.textContent = label;
+    Object.assign(lab.style, { fontSize: '1.5vh', color: 'rgba(244,246,251,.62)', margin: '.4vh .4vh 1vh' });
+    el.menu.append(lab, input);
+    state.menuItems = [];
+    input.focus();
+    input.select();
+    input.addEventListener('keydown', async (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') {
+        const v = input.value.trim();
+        closeMenu();
+        if (v) await onSubmit(v);
+      } else if (e.key === 'Escape') {
+        closeMenu();
+      }
+    });
   }
 
   function renameInMenu(g) {
@@ -780,6 +853,7 @@
   async function launch(g) {
     if (state.phase !== 'home') return;
     state.phase = 'launching';
+    el.body.classList.remove('hub-open');
     setZone('row');
     Sfx.play('launch');
     Music.stop(1600);
@@ -871,6 +945,325 @@
   });
 
   // ------------------------------------------------------------------
+  // Información del juego (descripción, valoraciones, edad, capturas…)
+  // ------------------------------------------------------------------
+
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  function fmtPlaytime(ms, g) {
+    if (ms >= 60000) {
+      const min = Math.round(ms / 60000);
+      const h = Math.floor(min / 60);
+      return h ? `${h} h ${min % 60} min` : `${min} min`;
+    }
+    if (g.type === 'steam' || g.type === 'url') return 'Lo registra Steam';
+    return ms > 0 ? 'Menos de 1 min' : 'Aún no has jugado';
+  }
+
+  function yearOf(date) {
+    const m = String(date || '').match(/(19|20)\d{2}/);
+    return m ? m[0] : null;
+  }
+
+  function ageBadge(age, extraClass = '') {
+    if (!age) return `<div class="age-badge none ${extraClass}">?</div>`;
+    const n = Number(age.rating);
+    let cls = '';
+    if (!Number.isNaN(n)) cls = n >= 18 ? 'r' : n >= 12 ? 'o' : 'g';
+    else if (/^(M|AO)$/i.test(age.rating)) cls = 'r';
+    else if (/^T$/i.test(age.rating)) cls = 'o';
+    else cls = 'g';
+    return `<div class="age-badge ${cls} ${extraClass}"><small>${esc(age.system)}</small>${esc(age.rating)}</div>`;
+  }
+
+  function setStars(node, value5) {
+    node.style.setProperty('--pct', `${Math.max(0, Math.min(5, value5)) * 20}%`);
+    node.setAttribute('aria-label', `${value5.toFixed(1)} de 5 estrellas`);
+  }
+
+  async function loadMeta(g) {
+    if (state.meta.has(g.id) || state.metaLoading.has(g.id)) return;
+    state.metaLoading.add(g.id);
+    const data = await api.getMeta(g.id).catch(() => null);
+    state.metaLoading.delete(g.id);
+    state.meta.set(g.id, data);
+    applyMetaArt(g, data);
+    if (currentGame() === g) renderMeta(g);
+  }
+
+  // Si un juego sin imágenes propias se ha identificado en Steam, usa su arte oficial
+  function applyMetaArt(g, data) {
+    if (!data || !data.appId || g.steamAppId || g.metaAppId === data.appId) return;
+    const a = art.get(g.id);
+    if (a && a.cover && a.hero && a.logo) return;
+    g.metaAppId = data.appId;
+    art.delete(g.id);
+    resolveArt(g).then(() => {
+      document.querySelectorAll(`#row .tile`).forEach((t) => {
+        if (state.rowGames[Number(t.dataset.i)] === g) paintTile(t, g);
+      });
+      if (currentGame() === g) { bgKey = null; updateDetails(false); }
+    });
+  }
+
+  function prefetchMeta() {
+    const queue = state.rowGames.slice();
+    const worker = async () => {
+      while (queue.length) {
+        const g = queue.shift();
+        await loadMeta(g);
+      }
+    };
+    worker();
+    worker();
+  }
+
+  function renderMeta(g) {
+    const m = state.meta.get(g.id);
+    const loading = !state.meta.has(g.id);
+
+    // Línea bajo el título: edad · géneros · año · estrellas
+    const parts = [];
+    if (m && m.age) parts.push(ageBadge(m.age));
+    if (m && m.genres.length) parts.push(`<span>${esc(m.genres.slice(0, 2).join(', '))}</span>`);
+    const year = m && yearOf(m.releaseDate);
+    if (year) parts.push(`<span>${year}</span>`);
+    if (m && m.reviews) parts.push(`<span class="stars tiny" style="--pct:${m.reviews.percent}%"></span>`);
+    el.metaLine.innerHTML = parts.join('<span class="sep">·</span>');
+
+    // Información
+    $('#hubShort').textContent = m && m.short ? m.short
+      : loading ? 'Buscando información…'
+      : 'No hay información de este juego. Usa "Buscar información…" en el menú ⋯ para indicar su nombre en la tienda.';
+    $('#hubGenres').innerHTML = m ? m.genres.slice(0, 4).map((x) => `<span class="chip">${esc(x)}</span>`).join('') : '';
+
+    // Valoración de los jugadores
+    const r = m && m.reviews;
+    $('#hubScore').textContent = r ? (r.percent / 20).toFixed(1).replace('.', ',') : '—';
+    setStars($('#hubStars'), r ? r.percent / 20 : 0);
+    $('#hubReviews').textContent = r
+      ? `${r.label || ''} · ${r.percent}% de ${r.total.toLocaleString('es-ES')} reseñas`
+      : 'Sin valoraciones';
+    const mc = $('#hubMeta');
+    if (m && m.metacritic) {
+      const sc = m.metacritic.score;
+      mc.hidden = false;
+      mc.className = `mc ${sc >= 75 ? 'good' : sc >= 50 ? 'mid' : 'bad'}`;
+      mc.innerHTML = `<b>${sc}</b><span>Metascore</span>`;
+    } else mc.hidden = true;
+
+    // Tu actividad
+    el.cardLast.textContent = relTime(g.lastPlayed);
+    el.cardTime.textContent = fmtPlaytime(g.playtime || 0, g);
+    if (!state.rating) setStars($('#userStars'), g.userRating || 0);
+    $('#rateHint').textContent = state.rating ? '← → para elegir · Enter para guardar' : (g.userRating ? 'Enter para cambiar tu valoración' : 'Enter para valorar');
+
+    // Edad
+    const age = m && m.age;
+    $('#hubAge').outerHTML = ageBadge(age).replace('class="age-badge', 'id="hubAge" class="age-badge');
+    $('#hubAgeDesc').textContent = age ? (age.descriptors || `Recomendado a partir de ${age.rating}${/\d/.test(age.rating) ? ' años' : ''}`) : 'Sin clasificación';
+
+    // Capturas
+    const shots = (m && m.screenshots) || [];
+    $('#shotsSection').hidden = !shots.length;
+    $('#hubShots').innerHTML = shots.map((sh, i) =>
+      `<div class="shot" data-hub="shot" data-shot="${i}" style="background-image:url('${esc(sh.thumb)}')" role="button" aria-label="Captura ${i + 1}"></div>`).join('');
+
+    // Acerca de
+    $('#hubAbout').textContent = m && m.about ? m.about : (m && m.short) || '—';
+    const facts = [
+      ['Desarrollador', m && m.developers.join(', ')],
+      ['Editor', m && m.publishers.join(', ')],
+      ['Lanzamiento', m && m.releaseDate],
+      ['Géneros', m && m.genres.join(', ')],
+      ['Se abre con', TYPE_LABEL[g.type] || g.type],
+      ['Carpeta', g.source],
+      ['Modos', m && m.categories.slice(0, 3).join(', ')],
+      ['Tienda', m && m.appId ? `Steam · ${m.appId}` : null]
+    ].filter(([, v]) => v);
+    $('#hubFacts').innerHTML = facts.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd title="${esc(v)}">${esc(v)}</dd></div>`).join('');
+  }
+
+  const hubItems = () => [...el.hub.querySelectorAll('[data-hub]')].filter((n) => n.offsetParent !== null);
+
+  function openHub() {
+    if (!currentGame() || state.phase !== 'home') return;
+    el.hub.scrollTop = 0;
+    el.body.classList.add('hub-open');
+    state.hubIdx = 0;
+    Sfx.play('open');
+    setZone('hub');
+  }
+
+  function closeHub() {
+    if (state.rating) cancelRating();
+    el.body.classList.remove('hub-open');
+    el.hub.scrollTop = 0;
+    Sfx.play('back');
+    setZone('actions');
+  }
+
+  // Navegación espacial: busca el elemento más cercano en la dirección pulsada
+  function spatialNext(items, cur, dir) {
+    const a = cur.getBoundingClientRect();
+    const ax = a.left + a.width / 2;
+    const ay = a.top + a.height / 2;
+    let best = -1;
+    let bestScore = Infinity;
+    items.forEach((n, i) => {
+      if (n === cur) return;
+      const b = n.getBoundingClientRect();
+      const bx = b.left + b.width / 2;
+      const by = b.top + b.height / 2;
+      const dx = bx - ax;
+      const dy = by - ay;
+      let main;
+      let cross;
+      if (dir === 'left') { if (b.right > a.left + 4) return; main = -dx; cross = Math.abs(dy); }
+      if (dir === 'right') { if (b.left < a.right - 4) return; main = dx; cross = Math.abs(dy); }
+      if (dir === 'up') { if (b.bottom > a.top + 4) return; main = -dy; cross = Math.abs(dx); }
+      if (dir === 'down') { if (b.top < a.bottom - 4) return; main = dy; cross = Math.abs(dx); }
+      const score = main + cross * 2.2;
+      if (score < bestScore) { bestScore = score; best = i; }
+    });
+    return best;
+  }
+
+  function handleHub(action) {
+    if (state.rating) return handleRating(action);
+    const items = hubItems();
+    const cur = items[state.hubIdx];
+    if (['left', 'right', 'up', 'down'].includes(action)) {
+      const next = cur ? spatialNext(items, cur, action) : 0;
+      if (next === -1) {
+        if (action === 'up') closeHub();
+        return;
+      }
+      state.hubIdx = next;
+      paintFocus();
+      Sfx.play('move');
+    } else if (action === 'confirm' && cur) {
+      activateHubItem(cur);
+    } else if (action === 'back') closeHub();
+    else if (action === 'menu' && currentGame()) openMenu(currentGame(), 'hub');
+  }
+
+  function activateHubItem(item) {
+    const kind = item.dataset.hub;
+    if (kind === 'rate') startRating();
+    else if (kind === 'shot') openLightbox(Number(item.dataset.shot));
+    else if (kind === 'info') {
+      const about = el.hub.querySelector('[data-hub="about"]');
+      state.hubIdx = hubItems().indexOf(about);
+      Sfx.play('select');
+      paintFocus();
+    }
+  }
+
+  // ---- Tu valoración (0 a 5 estrellas) ----
+
+  function startRating() {
+    const g = currentGame();
+    if (!g) return;
+    const items = hubItems();
+    state.hubIdx = Math.max(0, items.indexOf(el.hub.querySelector('[data-hub="rate"]')));
+    state.rating = { value: g.userRating || 0, prev: g.userRating || 0 };
+    el.hub.querySelector('.hc-you').classList.add('rating');
+    Sfx.play('select');
+    paintFocus();
+    renderMeta(g);
+    setStars($('#userStars'), state.rating.value);
+  }
+
+  function cancelRating() {
+    const g = currentGame();
+    el.hub.querySelector('.hc-you').classList.remove('rating');
+    state.rating = null;
+    if (g) renderMeta(g);
+  }
+
+  async function handleRating(action) {
+    const g = currentGame();
+    if (!g) return;
+    if (action === 'left' || action === 'right') {
+      state.rating.value = Math.max(0, Math.min(5, state.rating.value + (action === 'right' ? 1 : -1)));
+      setStars($('#userStars'), state.rating.value);
+      Sfx.play('move');
+    } else if (action === 'confirm') {
+      const v = state.rating.value;
+      g.userRating = v;
+      await api.rateGame(g.id, v);
+      Sfx.play('select');
+      cancelRating();
+      toast(v ? `Has valorado ${g.name} con ${v} ${v === 1 ? 'estrella' : 'estrellas'}` : 'Valoración borrada');
+    } else if (action === 'back' || action === 'up' || action === 'down') {
+      Sfx.play('back');
+      cancelRating();
+    }
+  }
+
+  // ---- Visor de capturas ----
+
+  function openLightbox(i) {
+    const g = currentGame();
+    const m = g && state.meta.get(g.id);
+    if (!m || !m.screenshots.length) return;
+    state.lightbox = { list: m.screenshots, idx: i };
+    $('#lightbox').hidden = false;
+    showLightbox();
+    Sfx.play('open');
+    setZone('lightbox');
+  }
+
+  function showLightbox() {
+    const { list, idx } = state.lightbox;
+    const img = $('#lightboxImg');
+    img.style.animation = 'none';
+    void img.offsetWidth;
+    img.style.animation = '';
+    img.src = list[idx].full;
+    $('#lightboxCount').textContent = `${idx + 1} / ${list.length}`;
+  }
+
+  function handleLightbox(action) {
+    const lb = state.lightbox;
+    if (action === 'left' || action === 'right') {
+      const n = lb.idx + (action === 'right' ? 1 : -1);
+      if (n < 0 || n >= lb.list.length) return;
+      lb.idx = n;
+      showLightbox();
+      Sfx.play('move');
+    } else if (action === 'back' || action === 'confirm') {
+      $('#lightbox').hidden = true;
+      Sfx.play('back');
+      const shots = hubItems().filter((n) => n.dataset.hub === 'shot');
+      const node = shots[lb.idx];
+      state.lightbox = null;
+      setZone('hub');
+      if (node) { state.hubIdx = hubItems().indexOf(node); paintFocus(); }
+    }
+  }
+
+  el.hub.addEventListener('click', (e) => {
+    const item = e.target.closest('[data-hub]');
+    if (!item || state.phase !== 'home') return;
+    if (!el.body.classList.contains('hub-open')) { setZone('actions'); openHub(); }
+    state.hubIdx = hubItems().indexOf(item);
+    setZone('hub');
+    activateHubItem(item);
+  });
+  $('#lightbox').addEventListener('click', () => handleLightbox('back'));
+
+  let hubWheel = 0;
+  document.addEventListener('wheel', (e) => {
+    if (state.phase !== 'home' || Date.now() - hubWheel < 600) return;
+    if (e.target.closest('#rowWrap, #library, #settings, #menu, #control')) return;
+    const open = el.body.classList.contains('hub-open');
+    if (!open && e.deltaY > 0 && currentGame() && ['row', 'actions'].includes(state.zone)) { hubWheel = Date.now(); setZone('actions'); openHub(); }
+    else if (open && e.deltaY < 0 && el.hub.scrollTop <= 0) { hubWheel = Date.now(); closeHub(); }
+  }, { passive: true });
+
+  // ------------------------------------------------------------------
   // Centro de control (F1 / Inicio / botón central del mando)
   // ------------------------------------------------------------------
 
@@ -896,6 +1289,7 @@
     setTimeout(() => { ctl.hidden = true; ctl.classList.remove('closing'); }, 280);
     Sfx.play('close');
     let z = nextZone || state.ccReturn || 'row';
+    if (z !== 'hub') el.body.classList.remove('hub-open');
     if (z === 'library' && el.library.hidden) z = 'row';
     if (z === 'settings' && el.settings.hidden) z = 'row';
     if (!state.games.length && z === 'row') z = 'empty';
@@ -1072,6 +1466,7 @@
     renderRow();
     // precarga el arte de los primeros juegos
     state.rowGames.forEach((g) => resolveArt(g));
+    prefetchMeta();
     if (state.zone === 'empty') setZone('row');
   }
 

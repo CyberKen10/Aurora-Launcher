@@ -7,6 +7,7 @@ const { spawn } = require('child_process');
 const { pathToFileURL } = require('url');
 const { scanLibrary } = require('./scanner');
 const config = require('./config');
+const metadata = require('./metadata');
 
 const WINDOWED = process.argv.includes('--windowed');
 const AUDIO_EXT = ['.mp3', '.ogg', '.wav', '.m4a', '.flac', '.aac', '.opus', '.webm'];
@@ -98,6 +99,9 @@ function publicGame(g) {
     logo: toMediaUrl(g.logo),
     hidden: !!ov.hidden,
     lastPlayed: config.get().lastPlayed[g.id] || 0,
+    playtime: (config.get().playtime || {})[g.id] || 0,
+    userRating: ov.userRating || 0,
+    metaAppId: g.steamAppId ? null : metadata.cachedAppId(g.id),
     source: g.source
   };
 }
@@ -226,6 +230,12 @@ function launchGame(game) {
         // Si el proceso dura muy poco seguramente era un lanzador intermedio
         // (el juego real sigue abierto), así que no volvemos al frente.
         const shortLived = elapsed < 15000;
+        if (!shortLived) {
+          config.update((c) => {
+            c.playtime = c.playtime || {};
+            c.playtime[game.id] = (c.playtime[game.id] || 0) + elapsed;
+          });
+        }
         if (!shortLived) bringToFront();
         win && win.webContents.send('game-exited', { id: game.id, elapsed, shortLived });
       });
@@ -319,6 +329,18 @@ function registerIpc() {
 
   ipcMain.handle('get-audio', () => audioState());
 
+  ipcMain.handle('get-meta', async (_e, { id, query, force }) => {
+    const g = games.find((x) => x.id === id);
+    if (!g) return null;
+    const ov = config.get().overrides[id] || {};
+    return metadata.getMeta({ ...g, name: ov.name || g.name }, { query, force });
+  });
+
+  ipcMain.handle('rate-game', (_e, { id, rating }) => {
+    config.update((c) => { c.overrides[id] = { ...(c.overrides[id] || {}), userRating: rating }; });
+    return true;
+  });
+
   ipcMain.handle('pick-music', async (_e, kind) => {
     const res = await dialog.showOpenDialog(win, kind === 'folder'
       ? { title: 'Elige la carpeta con tu música', properties: ['openDirectory'] }
@@ -351,6 +373,7 @@ app.whenReady().then(() => {
     return net.fetch(pathToFileURL(filePath).toString());
   });
 
+  metadata.init({ file: path.join(app.getPath('userData'), 'metadata.json'), fetch: (url, opts) => net.fetch(url, opts) });
   registerIpc();
   createWindow();
 

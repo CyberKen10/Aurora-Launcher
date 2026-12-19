@@ -64,6 +64,8 @@
     logo: i % 2 === 0 && i !== 4 && i !== 10 ? logo(name) : null,
     hidden: false,
     lastPlayed: i < 5 ? Date.now() - i * day * 1.7 : 0,
+    playtime: i < 5 ? (i + 1) * 3.7 * 3600000 : 0,
+    userRating: i === 1 ? 4 : 0,
     source: 'C:\\Juegos'
   }));
 
@@ -99,6 +101,32 @@
       return { ok: true };
     },
     openFolder: async () => {},
+    getMeta: async (id) => {
+      await delay(250);
+      const i = Number(id.replace('demo', ''));
+      if (i === 10) return null; // un juego sin información, para ver ese caso
+      const g = games[i];
+      const ages = [['PEGI', '7'], ['PEGI', '12'], ['PEGI', '16'], ['PEGI', '18'], ['PEGI', '3']];
+      const [system, rating] = ages[i % ages.length];
+      const genres = [['Acción', 'Aventura'], ['Rol', 'Mundo abierto'], ['Carreras', 'Arcade'], ['Plataformas', 'Indie'], ['Estrategia', 'Simulación']][i % 5];
+      const pct = 62 + ((i * 7) % 36);
+      return {
+        appId: null,
+        storeName: g.name,
+        short: `${g.name} es un juego de ejemplo del modo demo. Explora paisajes imposibles, descubre secretos y enfréntate a desafíos que pondrán a prueba tus reflejos en una aventura llena de luz y color.`,
+        about: `${g.name} te lleva a un mundo hecho a mano donde cada rincón esconde algo nuevo.\n\n• Más de 40 horas de aventura principal\n• Banda sonora original\n• Modo foto y desafíos semanales\n\nEste texto es de ejemplo: con tus juegos reales, la información se descarga de la tienda de Steam en español.`,
+        genres,
+        categories: ['Un jugador', 'Logros', 'Compatibilidad con mando'],
+        releaseDate: `${10 + i} MAR ${2016 + (i % 9)}`,
+        developers: ['Estudio de ejemplo'],
+        publishers: ['Editora de ejemplo'],
+        metacritic: i % 3 === 2 ? null : { score: 58 + ((i * 11) % 40) },
+        age: { system, rating, descriptors: Number(rating) >= 16 ? 'Violencia, Lenguaje soez' : Number(rating) >= 12 ? 'Violencia leve' : '' },
+        screenshots: [1, 2, 3, 4, 5].map((k) => ({ thumb: art(i + k * 3, 640, 360, ''), full: art(i + k * 3, 1920, 1080, '') })),
+        reviews: { score: pct > 90 ? 9 : pct > 80 ? 8 : 6, label: pct > 90 ? 'Extremadamente positivas' : pct > 80 ? 'Muy positivas' : 'Mayormente positivas', percent: pct, total: 1200 + i * 3456, positive: 0 }
+      };
+    },
+    rateGame: async (id, rating) => { games.find((x) => x.id === id).userRating = rating; return true; },
     getAudio: async () => ({ musicMode: 'builtin', musicPath: null, musicVolume: 0.45, sfxVolume: 0.7, tracks: [], sfxFiles: {} }),
     pickMusic: async () => null,
     openSoundsFolder: async () => null,
