@@ -9,7 +9,11 @@ const DEFAULTS = {
   overrides: {}, // id -> { name, cover, hero, hidden }
   lastPlayed: {}, // id -> timestamp
   sound: true,
-  fullscreen: true
+  fullscreen: true,
+  musicMode: 'builtin', // builtin | custom | off
+  musicPath: null,      // archivo o carpeta con tu música
+  musicVolume: 0.45,
+  sfxVolume: 0.7
 };
 
 let cache = null;

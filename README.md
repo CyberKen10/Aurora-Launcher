@@ -11,8 +11,18 @@ pantalla de carga y después se aparta suavemente para dejar paso al juego.
 | Pantalla de carga | Biblioteca |
 |---|---|
 | ![Carga](docs/carga.png) | ![Biblioteca](docs/biblioteca.png) |
+| **Centro de control** | **Música y sonidos** |
+| ![Centro de control](docs/centro-control.png) | ![Ajustes](docs/ajustes.png) |
 
 > Las capturas son del modo demo, con juegos y arte inventados.
+
+## Descargar
+
+Cada cambio que se sube a `main` se compila solo y se publica en
+[**Releases → Última versión**](../../releases/latest):
+
+- `Aurora.Launcher.Setup.x.y.z.exe`: instalador.
+- `Aurora.Launcher.x.y.z.exe`: versión portable (no necesita instalación).
 
 ## Qué hace
 
@@ -27,7 +37,20 @@ pantalla de carga y después se aparta suavemente para dejar paso al juego.
 - **Biblioteca** con todos los juegos y búsqueda (empieza a escribir en el inicio).
 - **Mando, teclado y ratón**: mandos de Xbox y PlayStation (Gamepad API),
   flechas, Enter, Esc y Tab.
-- **Sonidos de interfaz** sintetizados (se pueden desactivar).
+- **Fondo animado del sistema**: azul profundo con cintas de luz y partículas
+  flotando. Se ve en la biblioteca y en los juegos sin imagen (teñido con el
+  color de su icono).
+- **Animaciones**: arranque con partículas que forman un anillo de luz,
+  casillas que se agrandan con rebote, fondo que se desliza en la dirección en
+  la que te mueves, destello al pulsar Jugar, centro de control que sube desde
+  abajo y difumina el inicio.
+- **Centro de control** (F1, tecla Inicio o botón central del mando): Inicio,
+  Biblioteca, música (pausar / siguiente), Ajustes, Minimizar y Salir.
+- **Música del menú**: ambiente integrado (música generativa propia: pads
+  suaves, bajo y campanillas con eco, nunca suena igual), **tu propia música**
+  (una canción o una carpeta, en aleatorio) o nada. Se apaga con un fundido al
+  abrir un juego y vuelve al regresar al inicio.
+- **Sonidos de interfaz** suaves con eco, cada uno **sustituible por el tuyo**.
 - **Menú de opciones** por juego: cambiar portada, cambiar fondo, renombrar,
   abrir ubicación y ocultar.
 
@@ -57,6 +80,34 @@ Para cada juego, el launcher busca (en este orden):
 También puedes elegir la imagen desde el menú **⋯** del juego. Si no hay
 imagen, usa el icono del `.exe` sobre un degradado con su color dominante.
 
+## Música y sonidos personalizados
+
+En *Ajustes → Música del menú*:
+
+- **Música de fondo**: alterna entre *Ambiente Aurora*, *Mi música* y *Desactivada*.
+- **Elegir canción… / Elegir carpeta de música…**: mp3, ogg, wav, m4a, flac…
+  Con una carpeta se reproducen todas en aleatorio y "Siguiente" en el centro
+  de control salta de canción.
+- Volumen de la música y de los efectos por separado.
+
+En *Ajustes → Sonidos de la interfaz → Personalizar sonidos…* se abre la
+carpeta `%APPDATA%\Aurora Launcher\sonidos`. Pon ahí archivos con estos
+nombres (cualquier formato de audio) y pulsa **Recargar sonidos**:
+
+| Archivo | Cuándo suena |
+|---|---|
+| `mover` | Al moverte entre juegos y opciones |
+| `aceptar` | Al confirmar |
+| `atras` | Al volver atrás |
+| `abrir` | Al abrir un menú, la biblioteca o el centro de control |
+| `cerrar` | Al cerrar el centro de control |
+| `jugar` | Al abrir un juego |
+| `error` | Cuando algo falla |
+| `arranque` | Al iniciar el launcher |
+| `volver` | Al volver al inicio tras cerrar un juego |
+
+Los que no pongas siguen usando el sonido integrado.
+
 ## Controles
 
 | Acción | Teclado | Mando |
@@ -65,6 +116,7 @@ imagen, usa el icono del `.exe` sobre un degradado con su color dominante.
 | Jugar / aceptar | Enter | A / ✕ |
 | Atrás | Esc | B / ○ |
 | Opciones del juego | Tab | Options / Y / △ |
+| Centro de control | F1 o Inicio | Botón central / View / Share |
 | Buscar | Empieza a escribir | — |
 | Volver al launcher desde un juego | Ctrl + Alt + Inicio | — |
 
@@ -88,8 +140,9 @@ Para probar solo la interfaz en un navegador (con juegos de ejemplo), abre
 npm run dist       # genera dist/Aurora Launcher Setup x.y.z.exe y la versión portable
 ```
 
-También hay un workflow de GitHub Actions (`.github/workflows/build-windows.yml`)
-que compila el instalador en Windows al subir una etiqueta `v*` o al lanzarlo a mano.
+El workflow `.github/workflows/build-windows.yml` lo hace solo en GitHub en
+cada push a `main` y actualiza la release **Última versión**. Si subes una
+etiqueta `v1.2.3`, crea además una release con ese número.
 
 Para que arranque con Windows, pon un acceso directo a `Aurora Launcher.exe`
 en `shell:startup`.
@@ -106,7 +159,8 @@ src/
     index.html   estructura de la interfaz
     styles.css   estilos y animaciones
     app.js       lógica de la interfaz, navegación y secuencia de lanzamiento
-    sounds.js    sonidos sintetizados
+    audio.js     música de fondo y sonidos (integrados o propios)
+    ambient.js   fondo animado y animación de arranque
     demo.js      modo demo cuando se abre fuera de Electron
 ```
 

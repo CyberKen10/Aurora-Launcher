@@ -9,6 +9,36 @@ const { scanLibrary } = require('./scanner');
 const config = require('./config');
 
 const WINDOWED = process.argv.includes('--windowed');
+const AUDIO_EXT = ['.mp3', '.ogg', '.wav', '.m4a', '.flac', '.aac', '.opus', '.webm'];
+
+// Nombre del archivo en la carpeta de sonidos -> sonido de la interfaz
+const SFX_FILES = {
+  mover: 'move', aceptar: 'select', atras: 'back', abrir: 'open', cerrar: 'close',
+  jugar: 'launch', error: 'error', arranque: 'boot', volver: 'returnHome'
+};
+
+const SOUNDS_README = `SONIDOS PERSONALIZADOS DE AURORA LAUNCHER
+==========================================
+
+Pon en esta carpeta archivos de audio (.wav, .mp3, .ogg, .m4a o .flac) con
+estos nombres para sustituir los sonidos de la interfaz:
+
+  mover      al moverte entre juegos y opciones
+  aceptar    al confirmar una opción
+  atras      al volver atrás
+  abrir      al abrir un menú, la biblioteca o el centro de control
+  cerrar     al cerrar el centro de control
+  jugar      al abrir un juego
+  error      cuando algo falla
+  arranque   al iniciar el launcher
+  volver     al volver al inicio tras cerrar un juego
+
+Ejemplo: mover.wav, aceptar.wav, jugar.mp3
+
+Después pulsa "Recargar sonidos" en Ajustes (o reinicia el launcher).
+Los que no pongas seguirán usando el sonido integrado.
+Usa sonidos cortos (menos de 1 segundo), salvo arranque y jugar.
+`;
 
 // Protocolo propio para servir imágenes locales (portadas, fondos) al renderer
 // sin abrir todo el disco con file://
@@ -69,6 +99,57 @@ function publicGame(g) {
     hidden: !!ov.hidden,
     lastPlayed: config.get().lastPlayed[g.id] || 0,
     source: g.source
+  };
+}
+
+function soundsDir() {
+  return path.join(app.getPath('userData'), 'sonidos');
+}
+
+function listAudio(p) {
+  try {
+    const st = fs.statSync(p);
+    if (st.isFile()) return AUDIO_EXT.includes(path.extname(p).toLowerCase()) ? [p] : [];
+    const out = [];
+    for (const e of fs.readdirSync(p, { withFileTypes: true })) {
+      const full = path.join(p, e.name);
+      if (e.isFile() && AUDIO_EXT.includes(path.extname(e.name).toLowerCase())) out.push(full);
+      else if (e.isDirectory()) {
+        for (const f of fs.readdirSync(full, { withFileTypes: true })) {
+          if (f.isFile() && AUDIO_EXT.includes(path.extname(f.name).toLowerCase())) out.push(path.join(full, f.name));
+        }
+      }
+    }
+    return out.sort();
+  } catch {
+    return [];
+  }
+}
+
+function audioState() {
+  const c = config.get();
+  const tracks = c.musicPath ? listAudio(c.musicPath).map((f) => ({
+    url: toMediaUrl(f),
+    name: path.basename(f, path.extname(f))
+  })) : [];
+  const sfxFiles = {};
+  try {
+    for (const e of fs.readdirSync(soundsDir())) {
+      const ext = path.extname(e).toLowerCase();
+      const key = SFX_FILES[path.basename(e, ext).toLowerCase()];
+      if (key && AUDIO_EXT.includes(ext)) {
+        const data = fs.readFileSync(path.join(soundsDir(), e));
+        if (data.length < 8 * 1024 * 1024) sfxFiles[key] = new Uint8Array(data);
+      }
+    }
+  } catch { /* la carpeta todavía no existe */ }
+  return {
+    musicMode: c.musicMode || 'builtin',
+    musicPath: c.musicPath || null,
+    musicVolume: typeof c.musicVolume === 'number' ? c.musicVolume : 0.45,
+    sfxVolume: typeof c.sfxVolume === 'number' ? c.sfxVolume : 0.7,
+    tracks,
+    sfxFiles
   };
 }
 
@@ -234,6 +315,28 @@ function registerIpc() {
   ipcMain.handle('open-folder', (_e, id) => {
     const g = games.find((x) => x.id === id);
     if (g) shell.showItemInFolder(g.target);
+  });
+
+  ipcMain.handle('get-audio', () => audioState());
+
+  ipcMain.handle('pick-music', async (_e, kind) => {
+    const res = await dialog.showOpenDialog(win, kind === 'folder'
+      ? { title: 'Elige la carpeta con tu música', properties: ['openDirectory'] }
+      : { title: 'Elige una canción', properties: ['openFile'], filters: [{ name: 'Audio', extensions: AUDIO_EXT.map((e) => e.slice(1)) }] });
+    if (res.canceled || !res.filePaths.length) return null;
+    config.update((c) => { c.musicPath = res.filePaths[0]; c.musicMode = 'custom'; });
+    const a = audioState();
+    delete a.sfxFiles;
+    return a;
+  });
+
+  ipcMain.handle('open-sounds-folder', async () => {
+    const dir = soundsDir();
+    fs.mkdirSync(dir, { recursive: true });
+    const readme = path.join(dir, 'LEEME.txt');
+    if (!fs.existsSync(readme)) fs.writeFileSync(readme, SOUNDS_README.replace(/\n/g, '\r\n'));
+    await shell.openPath(dir);
+    return dir;
   });
 
   ipcMain.handle('minimize', () => win && win.minimize());

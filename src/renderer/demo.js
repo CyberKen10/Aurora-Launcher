@@ -99,6 +99,9 @@
       return { ok: true };
     },
     openFolder: async () => {},
+    getAudio: async () => ({ musicMode: 'builtin', musicPath: null, musicVolume: 0.45, sfxVolume: 0.7, tracks: [], sfxFiles: {} }),
+    pickMusic: async () => null,
+    openSoundsFolder: async () => null,
     minimize: async () => { minimized = true; },
     quit: async () => {},
     onGameExited: (cb) => listeners.exited.push(cb),

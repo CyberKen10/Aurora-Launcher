@@ -56,6 +56,10 @@
     menuReturn: 'row',
     settingsIdx: 0,
     phase: 'home',     // home | launching | ingame
+    lastDir: 1,
+    ccIdx: 0,
+    ccReturn: 'row',
+    audio: { musicMode: 'builtin', musicPath: null, musicVolume: 0.45, sfxVolume: 0.7, tracks: [], sfxFiles: {} },
     minimizedAt: 0,
     settings: { sound: true, fullscreen: true, folders: [] }
   };
@@ -280,33 +284,65 @@
   let bgFront = 'A';
   let bgKey = null;
 
-  function setBackground(key, css, mode) {
+  let ambientPause = null;
+
+  /**
+   * Cambia el fondo con un fundido y un ligero deslizamiento en la dirección
+   * del movimiento. mode: image | blur | ambient (fondo animado teñido).
+   */
+  function setBackground(key, css, mode, dir = 0) {
     if (key === bgKey) return;
     bgKey = key;
     const next = bgFront === 'A' ? el.bgB : el.bgA;
     const cur = bgFront === 'A' ? el.bgA : el.bgB;
-    next.classList.remove('show', 'blurred', 'gradient');
+    clearTimeout(ambientPause);
+    Ambient.setActive(true);
+
+    cur.style.setProperty('--dx', `${dir * 3}%`);
+    if (cur.classList.contains('show')) { cur.classList.remove('show'); cur.classList.add('leave'); }
+
+    if (mode === 'ambient') {
+      Ambient.setTint(css);
+      return;
+    }
+
+    next.classList.remove('show', 'blurred', 'gradient', 'leave');
+    next.style.setProperty('--dx', `${dir * 3}%`);
     next.style.backgroundImage = css;
     if (mode === 'blur') next.classList.add('blurred');
-    if (mode === 'gradient') next.classList.add('gradient');
     void next.offsetWidth; // reinicia la transición
     next.classList.add('show');
-    cur.classList.remove('show');
     bgFront = bgFront === 'A' ? 'B' : 'A';
+    // el fondo animado queda tapado: se pausa para no gastar CPU
+    ambientPause = setTimeout(() => Ambient.setActive(false), 1400);
+  }
+
+  function hslToRgb(h, s, l) {
+    s /= 100; l /= 100;
+    const k = (n) => (n + h / 30) % 12;
+    const a = s * Math.min(l, 1 - l);
+    const f = (n) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+    return [f(0), f(8), f(4)].map((v) => Math.round(v * 255));
   }
 
   function backgroundFor(g) {
     const a = art.get(g.id) || {};
     if (a.hero) return [`hero:${g.id}`, `url("${a.hero}")`, 'image'];
     if (a.cover) return [`cover:${g.id}`, `url("${a.cover}")`, 'blur'];
-    return [`grad:${g.id}:${a.color || ''}`, gradientFor(g, a), 'gradient'];
+    return [`amb:${g.id}:${a.color || ''}`, a.color || hslToRgb(hashHue(g.name), 65, 45), 'ambient'];
   }
 
   function updateDetails(animate) {
     const g = currentGame();
+    const details = $('#details');
     if (animate) {
+      el.titleArea.style.setProperty('--tdx', `${(state.lastDir || 1) * 2.4}vh`);
       el.titleArea.classList.add('swap');
-      requestAnimationFrame(() => requestAnimationFrame(() => el.titleArea.classList.remove('swap')));
+      details.classList.add('swap');
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        el.titleArea.classList.remove('swap');
+        details.classList.remove('swap');
+      }));
     }
 
     if (!g) {
@@ -317,8 +353,7 @@
       el.more.style.visibility = 'hidden';
       el.cards.style.opacity = '0';
       clearTimeout(bgTimer);
-      bgTimer = setTimeout(() => setBackground('library',
-        'radial-gradient(100% 100% at 30% 20%, #26324f 0%, #0b0f1a 60%, #030407 100%)', 'gradient'), 90);
+      bgTimer = setTimeout(() => setBackground('library', null, 'ambient', state.lastDir), 90);
       return;
     }
 
@@ -341,13 +376,14 @@
     el.cardSource.title = g.source || '';
 
     clearTimeout(bgTimer);
-    bgTimer = setTimeout(() => setBackground(...backgroundFor(g)), animate ? 110 : 0);
+    bgTimer = setTimeout(() => setBackground(...backgroundFor(g), animate ? state.lastDir : 0), animate ? 110 : 0);
   }
 
   function moveSel(delta) {
     const max = state.rowGames.length; // incluye la casilla de biblioteca
     const next = Math.max(0, Math.min(max, state.sel + delta));
     if (next === state.sel) return false;
+    state.lastDir = Math.sign(delta);
     state.sel = next;
     updateSelection(false);
     Sfx.play('move');
@@ -372,9 +408,10 @@
   // Zonas de foco (teclado / mando)
   // ------------------------------------------------------------------
 
-  const topItems = () => [$('#tabGames'), $('#tabLibrary'), $('#btnSearch'), $('#btnSettings')];
+  const topItems = () => [$('#tabGames'), $('#tabLibrary'), $('#btnSearch'), $('#btnSettings'), $('#btnControl')];
+  const controlItems = () => [...document.querySelectorAll('#control .cc-btn')];
   const actionItems = () => [el.play, el.more].filter((b) => b.style.visibility !== 'hidden');
-  const settingsItems = () => [...el.settings.querySelectorAll('#folderList button, .sheet-buttons button, .toggle')];
+  const settingsItems = () => [...el.settings.querySelectorAll('#folderList button, .sheet-buttons button, .toggle, .btn-row, .range')];
 
   function setZone(zone) {
     if (zone !== 'menu' && zone !== state.zone) state.prevZone = state.zone;
@@ -401,6 +438,7 @@
       if (it) { it.classList.add('focus'); it.scrollIntoView({ block: 'nearest' }); }
     }
     if (z === 'empty') $('#btnAddFirst').classList.add('focus');
+    if (z === 'control') controlItems()[state.ccIdx]?.classList.add('focus');
     if (z === 'library') paintLibSel();
   }
 
@@ -409,6 +447,8 @@
     const z = state.zone;
 
     if (z === 'boot') return;
+    if (action === 'home') return z === 'control' ? closeControl() : openControl();
+    if (z === 'control') return handleControl(action);
 
     if (z === 'empty') {
       if (action === 'confirm') addFolder();
@@ -685,6 +725,16 @@
       unhide.textContent = `Mostrar ocultos (${hidden})`;
     } else if (unhide) unhide.remove();
     $('#optSound').checked = state.settings.sound;
+    const au = state.audio || {};
+    $('#musicModeLabel').textContent = MUSIC_MODES[au.musicMode] || MUSIC_MODES.builtin;
+    $('#musicPathLabel').textContent = au.musicPath
+      ? `${au.musicPath} · ${au.tracks.length} ${au.tracks.length === 1 ? 'canción' : 'canciones'}` : '';
+    $('#volMusic').value = Math.round((au.musicVolume ?? 0.45) * 100);
+    $('#volSfx').value = Math.round((au.sfxVolume ?? 0.7) * 100);
+    const names = Sfx.customNames();
+    $('#sfxCustomLabel').textContent = names.length
+      ? `Sonidos propios activos: ${names.map((n) => SFX_FILE_NAMES[n] || n).join(', ')}`
+      : 'Usando los sonidos integrados.';
     $('#optFullscreen').checked = state.settings.fullscreen;
     $('#version').textContent = `Aurora Launcher ${state.settings.version || ''}${api.demo ? ' · modo demo' : ''}`;
   }
@@ -704,6 +754,14 @@
 
   function handleSettings(action) {
     const items = settingsItems();
+    const cur = items[state.settingsIdx];
+    if (cur && cur.classList.contains('range') && (action === 'left' || action === 'right')) {
+      const input = cur.querySelector('input');
+      input.value = Number(input.value) + (action === 'right' ? 5 : -5);
+      input.dispatchEvent(new Event('input'));
+      input.dispatchEvent(new Event('change'));
+      return;
+    }
     if (action === 'up' || action === 'left') { state.settingsIdx = Math.max(0, state.settingsIdx - 1); paintFocus(); Sfx.play('move'); }
     else if (action === 'down' || action === 'right') { state.settingsIdx = Math.min(items.length - 1, state.settingsIdx + 1); paintFocus(); Sfx.play('move'); }
     else if (action === 'confirm') {
@@ -724,10 +782,12 @@
     state.phase = 'launching';
     setZone('row');
     Sfx.play('launch');
+    Music.stop(1600);
 
     const tile = el.row.children[state.sel];
-    tile?.classList.add('press');
+    tile?.classList.add('press', 'burst');
     setTimeout(() => tile?.classList.remove('press'), 160);
+    setTimeout(() => tile?.classList.remove('burst'), 800);
 
     const a = await Promise.race([resolveArt(g), wait(400).then(() => art.get(g.id) || {})]);
     setBackground(...backgroundFor(g));
@@ -766,6 +826,7 @@
       el.splash.classList.remove('show');
       el.body.classList.remove('launching');
       state.phase = 'home';
+      Music.play(1500);
       toast(`No se pudo abrir "${g.name}"${res && res.error ? `: ${res.error}` : ''}`);
       return;
     }
@@ -794,6 +855,7 @@
     el.body.classList.add('returning');
     requestAnimationFrame(() => el.flash.classList.remove('on'));
     Sfx.play('returnHome');
+    Music.play(3500);
     setZone(state.games.length ? 'row' : 'empty');
     setTimeout(() => el.body.classList.remove('returning'), 1200);
   }
@@ -806,6 +868,171 @@
   api.onWindowRestored(() => returnHome());
   api.onWindowFocused(() => {
     if (Date.now() - state.minimizedAt > 1500) returnHome();
+  });
+
+  // ------------------------------------------------------------------
+  // Centro de control (F1 / Inicio / botón central del mando)
+  // ------------------------------------------------------------------
+
+  function openControl() {
+    if (!el.menu.hidden) el.menu.hidden = true;
+    state.ccReturn = state.zone === 'menu' ? state.menuReturn : state.zone;
+    const ctl = $('#control');
+    ctl.classList.remove('closing');
+    ctl.hidden = false;
+    // vuelve a lanzar la animación de entrada de los botones
+    controlItems().forEach((b) => { b.style.animation = 'none'; void b.offsetWidth; b.style.animation = ''; });
+    el.body.classList.add('cc-open');
+    state.ccIdx = state.ccIdx || 0;
+    Sfx.play('open');
+    setZone('control');
+  }
+
+  function closeControl(nextZone) {
+    const ctl = $('#control');
+    if (ctl.hidden) return;
+    ctl.classList.add('closing');
+    el.body.classList.remove('cc-open');
+    setTimeout(() => { ctl.hidden = true; ctl.classList.remove('closing'); }, 280);
+    Sfx.play('close');
+    let z = nextZone || state.ccReturn || 'row';
+    if (z === 'library' && el.library.hidden) z = 'row';
+    if (z === 'settings' && el.settings.hidden) z = 'row';
+    if (!state.games.length && z === 'row') z = 'empty';
+    setZone(z);
+  }
+
+  function handleControl(action) {
+    const items = controlItems();
+    if (action === 'left' && state.ccIdx > 0) { state.ccIdx--; paintFocus(); Sfx.play('move'); }
+    else if (action === 'right' && state.ccIdx < items.length - 1) { state.ccIdx++; paintFocus(); Sfx.play('move'); }
+    else if (action === 'confirm') items[state.ccIdx]?.click();
+    else if (action === 'back' || action === 'up') closeControl();
+  }
+
+  function controlAction(act) {
+    switch (act) {
+      case 'home':
+        if (!el.library.hidden) el.library.hidden = true;
+        if (!el.settings.hidden) el.settings.hidden = true;
+        closeControl('row');
+        break;
+      case 'library':
+        closeControl('row');
+        if (!el.settings.hidden) el.settings.hidden = true;
+        openLibrary();
+        break;
+      case 'music':
+        Sfx.play('select');
+        if (Music.mode === 'off') { toast('La música está desactivada. Actívala en Ajustes.'); break; }
+        Music.toggle();
+        break;
+      case 'next':
+        Sfx.play('select');
+        if (Music.mode !== 'custom') toast('"Siguiente" funciona con tu propia música (Ajustes → Música del menú)');
+        else { Music.next(); toast(`Ahora suena: ${Music.nowPlaying()}`); }
+        break;
+      case 'settings':
+        closeControl('row');
+        if (!el.library.hidden) el.library.hidden = true;
+        openSettings();
+        break;
+      case 'minimize':
+        closeControl();
+        api.minimize();
+        break;
+      case 'quit':
+        Music.stop(500);
+        el.flash.classList.add('on');
+        setTimeout(() => api.quit(), 600);
+        break;
+    }
+  }
+
+  document.querySelectorAll('#control .cc-btn').forEach((b, i) => {
+    b.addEventListener('click', () => { state.ccIdx = i; controlAction(b.dataset.act); });
+  });
+
+  // ------------------------------------------------------------------
+  // Música y sonidos
+  // ------------------------------------------------------------------
+
+  const MUSIC_MODES = { builtin: 'Ambiente Aurora', custom: 'Mi música', off: 'Desactivada' };
+  const SFX_FILE_NAMES = {
+    move: 'mover', select: 'aceptar', back: 'atras', open: 'abrir', close: 'cerrar',
+    launch: 'jugar', error: 'error', boot: 'arranque', returnHome: 'volver'
+  };
+
+  Music.onChange((name, playing) => {
+    $('#ccNow').textContent = name;
+    $('#ccMusicLabel').textContent = playing ? 'Pausar música' : 'Poner música';
+    el.body.classList.toggle('music-on', playing);
+  });
+
+  async function loadAudio() {
+    const a = await api.getAudio();
+    state.audio = a;
+    Sfx.setVolume(a.sfxVolume);
+    await Sfx.loadCustom(a.sfxFiles);
+    Music.configure({ mode: a.musicMode, tracks: a.tracks, volume: a.musicVolume });
+    return a;
+  }
+
+  async function setMusicMode(mode) {
+    state.audio.musicMode = mode;
+    await api.setSetting('musicMode', mode);
+    Music.configure({ mode });
+    if (mode === 'off') Music.stop(800);
+    else Music.play(1200);
+    renderSettings();
+  }
+
+  $('#btnMusicMode').addEventListener('click', () => {
+    const order = ['builtin', 'custom', 'off'];
+    let i = order.indexOf(state.audio.musicMode);
+    let next = order[(i + 1) % order.length];
+    if (next === 'custom' && !state.audio.tracks.length) next = 'off';
+    setMusicMode(next);
+  });
+
+  async function pickMusic(kind) {
+    const a = await api.pickMusic(kind);
+    if (!a) return;
+    state.audio = { ...state.audio, ...a };
+    if (!a.tracks.length) { toast('No hay archivos de audio ahí (mp3, ogg, wav, m4a, flac)'); renderSettings(); return; }
+    Music.configure({ mode: 'custom', tracks: a.tracks });
+    Music.play(1200);
+    renderSettings();
+    toast(`Música: ${a.tracks.length} ${a.tracks.length === 1 ? 'canción' : 'canciones'}`);
+  }
+  $('#btnMusicFile').addEventListener('click', () => pickMusic('file'));
+  $('#btnMusicFolder').addEventListener('click', () => pickMusic('folder'));
+
+  let volTimer = null;
+  const saveLater = (key, value) => { clearTimeout(volTimer); volTimer = setTimeout(() => api.setSetting(key, value), 300); };
+  $('#volMusic').addEventListener('input', (e) => {
+    const v = Number(e.target.value) / 100;
+    state.audio.musicVolume = v;
+    Music.setVolume(v);
+    saveLater('musicVolume', v);
+  });
+  $('#volSfx').addEventListener('input', (e) => {
+    const v = Number(e.target.value) / 100;
+    state.audio.sfxVolume = v;
+    Sfx.setVolume(v);
+    Sfx.play('move');
+    saveLater('sfxVolume', v);
+  });
+  $('#btnSoundsFolder').addEventListener('click', async () => {
+    await api.openSoundsFolder();
+    toast('Pon ahí tus sonidos (mover, aceptar, atras, abrir, jugar…) y pulsa "Recargar sonidos"');
+  });
+  $('#btnReloadSounds').addEventListener('click', async () => {
+    await loadAudio();
+    if (Music.mode !== 'off' && !Music.playing) Music.play(800);
+    renderSettings();
+    paintFocus();
+    toast(Sfx.customNames().length ? `${Sfx.customNames().length} sonidos propios cargados` : 'No hay sonidos propios; se usan los integrados');
   });
 
   // ------------------------------------------------------------------
@@ -827,7 +1054,7 @@
     el.empty.hidden = has;
 
     if (!has) {
-      setBackground('empty', 'radial-gradient(90% 90% at 30% 20%, #1f2b48 0%, #0a0d16 60%, #020305 100%)', 'gradient');
+      setBackground('empty', null, 'ambient');
       if (!['boot', 'settings', 'top'].includes(state.zone)) setZone('empty');
       return;
     }
@@ -875,6 +1102,7 @@
 
   function tick() {
     el.clock.textContent = new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+    $('#ccClock').textContent = el.clock.textContent;
   }
   tick();
   setInterval(tick, 10000);
@@ -897,7 +1125,7 @@
   const KEYMAP = {
     ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down',
     Enter: 'confirm', ' ': 'confirm', Escape: 'back', Backspace: 'back',
-    Tab: 'menu', ContextMenu: 'menu'
+    Tab: 'menu', ContextMenu: 'menu', F1: 'home', Home: 'home'
   };
 
   window.addEventListener('keydown', (e) => {
@@ -967,6 +1195,7 @@
   $('#tabLibrary').addEventListener('click', () => openLibrary());
   $('#btnSearch').addEventListener('click', () => { openLibrary(); el.search.focus(); });
   $('#btnSettings').addEventListener('click', () => openSettings());
+  $('#btnControl').addEventListener('click', () => openControl());
   $('#btnAddFirst').addEventListener('click', () => addFolder());
   $('#btnAddFolder').addEventListener('click', () => addFolder());
   $('#btnRescan').addEventListener('click', async () => { await reload(); renderSettings(); toast(`${state.games.length} juegos en la biblioteca`); });
@@ -984,12 +1213,13 @@
 
   document.addEventListener('mousedown', (e) => {
     if (!el.menu.hidden && !el.menu.contains(e.target)) closeMenu();
-    if (!el.settings.hidden && !el.settings.contains(e.target) && !e.target.closest('#btnSettings')) closeSettings();
+    if (!el.settings.hidden && !el.settings.contains(e.target) && !e.target.closest('#btnSettings, #control')) closeSettings();
+    if (!$('#control').hidden && !e.target.closest('#control, #btnControl')) closeControl();
   });
 
   // Mando (Gamepad API, compatible con mandos de Xbox y PlayStation)
   const pad = { held: {}, next: {} };
-  const PAD_BUTTONS = { 0: 'confirm', 1: 'back', 9: 'menu', 3: 'menu', 12: 'up', 13: 'down', 14: 'left', 15: 'right' };
+  const PAD_BUTTONS = { 0: 'confirm', 1: 'back', 9: 'menu', 3: 'menu', 12: 'up', 13: 'down', 14: 'left', 15: 'right', 16: 'home', 8: 'home' };
 
   function pollPad() {
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
@@ -1004,7 +1234,7 @@
       if (ay > 0.55) pressed.down = true;
 
       const now = performance.now();
-      for (const act of ['confirm', 'back', 'menu', 'up', 'down', 'left', 'right']) {
+      for (const act of ['confirm', 'back', 'menu', 'home', 'up', 'down', 'left', 'right']) {
         if (pressed[act]) {
           if (!pad.held[act]) {
             pad.held[act] = true;
@@ -1036,14 +1266,16 @@
     el.boot.classList.add('done');
     setTimeout(() => el.body.classList.remove('booting'), 1000);
     setZone(state.games.length ? 'row' : 'empty');
+    if (!Music.playing) Music.play(4000);
   }
 
   async function init() {
     const s = await api.getState();
     state.settings = { ...state.settings, ...s };
     Sfx.setEnabled(state.settings.sound);
+    await loadAudio().catch((e) => console.warn('Audio:', e));
     Sfx.play('boot');
-    const [games] = await Promise.all([api.getGames(), wait(2700)]);
+    const [games] = await Promise.all([api.getGames(), wait(3900), Ambient.playBoot($('#bootCanvas'))]);
     applyGames(games || []);
     // da tiempo a que cargue el fondo del primer juego antes de mostrarlo
     if (state.rowGames[0]) await Promise.race([resolveArt(state.rowGames[0]), wait(900)]).then(() => updateSelection(true));
