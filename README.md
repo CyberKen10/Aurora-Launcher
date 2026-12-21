@@ -174,6 +174,13 @@ sobre una versión difuminada de sí mismas. En la pantalla de inicio, la portad
 juego se muestra además en grande a la derecha, en todos los juegos que la
 tengan (con su imagen de fondo detrás o, si no tiene, su propia portada).
 
+**Logos** (el nombre del juego con su logo, debajo de la portada): Steam →
+Microsoft Store → *Clear Logo* de LaunchBox → Wikidata. A los juegos que ya
+tenían su información guardada sin logo se les busca sólo el logo, una vez. Si
+no existe en ningún sitio, el nombre se muestra con aspecto de logo: letra
+gruesa en mayúsculas, con brillo y sombra del color del juego, y el subtítulo
+(lo que va tras `:` o ` - `) en una placa debajo.
+
 **Iconos**: se descargan de internet: el icono oficial en alta resolución de
 Steam, el de GOG o el de Wikidata. Solo si no aparece en ningún sitio se usa
 el icono grande (256 px) que lleva el propio `.exe`.

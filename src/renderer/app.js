@@ -448,6 +448,27 @@
     return [`amb:${g.id}:${a.color || ''}`, a.color || hslToRgb(hashHue(g.name), 65, 45), 'ambient'];
   }
 
+  /**
+   * Título con aspecto de logo para los juegos que no tienen logo: el nombre en grande
+   * y, si tiene subtítulo ("Naruto: The Broken Bond"), el subtítulo en una placa debajo.
+   */
+  function styledTitle(g, a) {
+    const t = el.title;
+    t.textContent = '';
+    t.classList.add('styled');
+    const name = String(g.name || '').trim();
+    const m = /^(.{2,40}?)\s*(?::|\s[-–—]\s)\s*(.{2,})$/.exec(name);
+    const main = m ? m[1] : name;
+    const sub = m ? m[2] : '';
+    const rgb = (a && a.color) || hslToRgb(hashHue(name), 75, 58);
+    t.style.setProperty('--accent', `rgb(${rgb.join(' ')})`);
+    // cuanto más largo, más pequeño (para que quepa en dos líneas como mucho)
+    const len = main.length;
+    t.style.setProperty('--tsize', `${len <= 10 ? 9.5 : len <= 16 ? 8 : len <= 24 ? 6.4 : 5.2}vh`);
+    t.appendChild(Object.assign(document.createElement('span'), { className: 't-main', textContent: main }));
+    if (sub) t.appendChild(Object.assign(document.createElement('span'), { className: 't-sub', textContent: sub }));
+  }
+
   function updateDetails(animate) {
     const g = currentGame();
     const details = $('#details');
@@ -462,6 +483,8 @@
     }
 
     if (!g) {
+      el.title.classList.remove('styled');
+      el.title.style.cssText = '';
       el.title.textContent = 'Biblioteca de juegos';
       el.logo.classList.remove('ok');
       el.logo.removeAttribute('src');
@@ -475,7 +498,7 @@
     }
 
     const a = art.get(g.id) || {};
-    el.title.textContent = g.name;
+    styledTitle(g, a);
     if (a.logo) {
       if (el.logo.getAttribute('src') !== a.logo) el.logo.src = a.logo;
       el.logo.alt = g.name;
@@ -1320,14 +1343,22 @@
     };
   }
 
-  async function loadMeta(g) {
-    if (state.meta.has(g.id) || state.metaLoading.has(g.id)) return;
+  const metaPromises = new Map();
+  function loadMeta(g) {
+    if (state.meta.has(g.id)) return Promise.resolve();
+    // si ya se está cargando (p. ej. por la precarga), se espera a esa misma carga
+    if (metaPromises.has(g.id)) return metaPromises.get(g.id);
     state.metaLoading.add(g.id);
-    const data = await api.getMeta(g.id).catch(() => null);
-    state.metaLoading.delete(g.id);
-    state.meta.set(g.id, normMeta(data));
-    applyMetaArt(g, data);
-    if (currentGame() === g) renderMeta(g);
+    const p = (async () => {
+      const data = await api.getMeta(g.id).catch(() => null);
+      state.metaLoading.delete(g.id);
+      metaPromises.delete(g.id);
+      state.meta.set(g.id, normMeta(data));
+      applyMetaArt(g, data);
+      if (currentGame() === g) renderMeta(g);
+    })();
+    metaPromises.set(g.id, p);
+    return p;
   }
 
   // Si un juego sin imágenes propias se ha identificado en Steam, usa su arte oficial

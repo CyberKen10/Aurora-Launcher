@@ -965,6 +965,30 @@ function toPublic(row) {
   };
 }
 
+async function fillLogo(game, cached) {
+  if (inflight.has(game.id)) return inflight.get(game.id);
+  const p = (async () => {
+    const query = cached.query || cleanName(game.name);
+    try {
+      if (onStep) onStep(game, 'Buscando su logo');
+      const lb = await fromLaunchBox(query).catch(() => null);
+      const tried = [];
+      const logo = lb && lb.images.logo.length ? await download(lb.images.logo, path.join(artDir, `${game.id}-logo`), tried) : null;
+      log(`"${game.name}" → logo: ${tried.length ? tried.join(' | ') : 'LaunchBox no lo tiene'}`);
+      // sin conexión no se marca como probado (se volverá a intentar)
+      if (!logo && !lb && okRequests === 0) return toPublic(cached);
+      db.saveInfo(game.id, { ...cached, data: { ...(cached.data || {}), logoTried: true }, logo: logo || null });
+      return toPublic(db.getInfo(game.id));
+    } catch {
+      return toPublic(cached);
+    } finally {
+      inflight.delete(game.id);
+    }
+  })();
+  inflight.set(game.id, p);
+  return p;
+}
+
 /**
  * game: { id, name, steamAppId, cover, hero, logo }  (cover/hero/logo = imágenes propias que ya tiene)
  * opts: { query, force }
@@ -977,7 +1001,11 @@ async function getMeta(game, opts = {}) {
     // alguna imagen guardada ya no está en el disco: se vuelve a descargar (con el nombre que buscaste)
     const lost = cached.status === 'found' && ['cover', 'hero', 'logo', 'icon'].some((k) => cached[k] && !fs.existsSync(cached[k]));
     if (lost) log(`"${game.name}" → faltan imágenes guardadas, se vuelven a descargar`);
-    if (!old && !lost && Date.now() - cached.fetched_at < ttl) return toPublic(cached);
+    if (!old && !lost && Date.now() - cached.fetched_at < ttl) {
+      // información guardada pero sin logo: se busca sólo el logo (una vez)
+      if (cached.status === 'found' && !cached.logo && !game.logo && !(cached.data && cached.data.logoTried)) return fillLogo(game, cached);
+      return toPublic(cached);
+    }
   }
   if (inflight.has(game.id)) return inflight.get(game.id);
 
@@ -1125,6 +1153,11 @@ async function getMeta(game, opts = {}) {
           } else if (better) { try { fs.unlinkSync(better); } catch { /* nada */ } lowQuality.delete(better); }
         }
         if (!cover && want('cover') && lb) cover = await download(lb.images.cover, base('cover'), tried.cover);
+      }
+      // sin logo: el "Clear Logo" de LaunchBox (casi todos los juegos lo tienen)
+      if (!logo && want('logo')) {
+        await askLb();
+        if (lb && lb.images.logo.length) logo = await download(lb.images.logo, base('logo'), tried.logo);
       }
       // sin clasificación por edad: Microsoft Store la tiene casi siempre (PEGI/ESRB/IARC)
       if (!data.age) await askMs();

@@ -365,6 +365,33 @@ body.zone-row .tile.sel::after { opacity: 1; animation: pulse 2.6s ease-in-out i
   text-shadow: 0 .4vh 2vh rgba(0,0,0,.55);
 }
 
+/* Juegos sin logo: el nombre con aspecto de logo */
+#gameTitle.styled { display: flex; flex-direction: column; align-items: flex-start; gap: 1.2vh; max-width: 40vw; text-shadow: none; }
+#gameTitle.styled .t-main {
+  font-size: var(--tsize, 8vh);
+  font-weight: 900;
+  line-height: .95;
+  letter-spacing: -.02em;
+  text-transform: uppercase;
+  background: linear-gradient(180deg, #fff 0%, #fff 45%, color-mix(in srgb, var(--accent, #9bb8ff) 55%, #fff) 100%);
+  -webkit-background-clip: text;
+          background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 .35vh 0 color-mix(in srgb, var(--accent, #9bb8ff) 70%, #000)) drop-shadow(0 .8vh 2.4vh rgba(0,0,0,.65));
+  overflow-wrap: anywhere;
+}
+#gameTitle.styled .t-sub {
+  font-size: 2.3vh;
+  font-weight: 700;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  padding: .7vh 1.6vh;
+  border-radius: .6vh;
+  color: #fff;
+  background: color-mix(in srgb, var(--accent, #9bb8ff) 55%, rgba(0,0,0,.55));
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.25), 0 .6vh 2vh rgba(0,0,0,.45);
+}
+
 .actions { display: flex; align-items: center; gap: 1.6vh; margin-top: 3.4vh; }
 
 .btn-play {
