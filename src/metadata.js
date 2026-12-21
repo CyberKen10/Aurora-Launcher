@@ -37,7 +37,7 @@ const STEAM_ASSETS = 'https://shared.akamai.steamstatic.com/store_item_assets/';
 const MS_CATALOG = 'https://displaycatalog.mp.microsoft.com/v7.0';
 const UA = 'AuroraLauncher/0.3 (game launcher; Electron)';
 const METACRITIC_QID = 'Q150248';
-const META_VERSION = 4; // súbelo para volver a buscar la información ya guardada
+const META_VERSION = 5; // súbelo para volver a buscar la información ya guardada
 const VIDEO_GAME_QIDS = new Set(['Q7889', 'Q21125433', 'Q4393107', 'Q209163', 'Q64170203', 'Q865493', 'Q16070115']);
 
 const REVIEW_LABELS = {
@@ -112,8 +112,11 @@ let artDir = null;
 const inflight = new Map();
 let okRequests = 0; // para distinguir "no existe" de "no hay internet"
 
-function init({ fetch, artDir: dir }) {
+let onStep = null; // (game, texto) → qué se está buscando ahora mismo, para la interfaz
+
+function init({ fetch, artDir: dir, step }) {
   fetchImpl = fetch;
+  onStep = step || null;
   artDir = dir;
 }
 
@@ -621,7 +624,8 @@ async function steamAssets(appId) {
   const url = (file) => (file ? STEAM_ASSETS + a.asset_url_format.replace('${FILENAME}', file) : null);
   return {
     cover: [url(a.library_capsule_2x), url(a.library_capsule)],
-    hero: [url(a.library_hero_2x), url(a.library_hero), url(a.page_background)],
+    // (page_background no: es el fondo de la tienda, difuminado a propósito)
+    hero: [url(a.library_hero_2x), url(a.library_hero)],
     logo: [url(a.library_logo_2x), url(a.library_logo)],
     header: [url(a.header), url(a.main_capsule)],
     icon: a.community_icon ? [`${STEAM_ICONS}/${appId}/${a.community_icon}.jpg`] : []
@@ -635,6 +639,66 @@ async function steamAssets(appId) {
 // ------------------------------------------------------------------
 
 const msUrl = (u, w) => (u ? `${u.startsWith('//') ? 'https:' : ''}${u}${w ? `${u.includes('?') ? '&' : '?'}w=${w}` : ''}` : null);
+
+// ------------------------------------------------------------------
+// LaunchBox Games DB: base de datos abierta de los lanzadores de juegos, con
+// fondos (fanart), capturas, carátulas y logos de casi cualquier juego,
+// también de consola. Páginas públicas, sin clave.
+// ------------------------------------------------------------------
+
+const LAUNCHBOX = 'https://gamesdb.launchbox-app.com';
+
+const decodeAttr = (s) => decodeEntities(String(s || ''));
+
+async function fromLaunchBox(name) {
+  const html = await (await request(`${LAUNCHBOX}/games/results/${encodeURIComponent(name)}`, { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' })).text();
+  const cards = [];
+  const re = /href="\/games\/details\/(\d+)[^"]*"[\s\S]*?<h3[^>]*>([^<]*)<\/h3>\s*<p[^>]*>([^<]*)<\/p>/g;
+  for (let m; (m = re.exec(html)) && cards.length < 30;) cards.push({ id: m[1], title: decodeAttr(m[2]).trim(), platform: decodeAttr(m[3]).trim() });
+  if (!cards.length) return null;
+  // mismo nombre → nombre parecido; entre iguales, el que va antes (el más popular)
+  const pick = cards.find((c) => norm(c.title) === norm(name)) || cards.find((c) => namesMatch(c.title, name));
+  if (!pick) return null;
+  const page = await (await request(`${LAUNCHBOX}/games/details/${pick.id}`, { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' })).text();
+  // los datos de la página (Nuxt) traen cada imagen con su original a tamaño completo;
+  // las <img> de la página son miniaturas de 400 px
+  const imgs = [];
+  const host = (f) => (/^r2_/.test(f) ? 'https://gamesdb-images.launchbox-app.com/' : 'https://images.launchbox-app.com/') + f;
+  const nuxt = /<script[^>]*id="__NUXT_DATA__"[^>]*>([\s\S]*?)<\/script>/i.exec(page);
+  if (nuxt) {
+    let arr = null;
+    try { arr = JSON.parse(nuxt[1]); } catch { /* formato distinto */ }
+    const val = (v) => (typeof v === 'number' && arr ? arr[v] : v);
+    for (const o of Array.isArray(arr) ? arr : []) {
+      if (!o || typeof o !== 'object' || Array.isArray(o) || !('fullGameImageFileName' in o)) continue;
+      const full = val(o.fullGameImageFileName);
+      const thumb = val(o.imageFileName);
+      if (typeof full !== 'string') continue;
+      imgs.push({
+        url: host(full), thumb: typeof thumb === 'string' ? host(thumb) : host(full),
+        type: String(val(o.imageTypeName) || ''), region: val(o.regionName) || '',
+        w: Number(val(o.fullGameImageWidth)) || 0, h: Number(val(o.fullGameImageHeight)) || 0
+      });
+    }
+  }
+  const of = (re2) => imgs.filter((i) => re2.test(i.type)).sort((a, b) => b.w * b.h - a.w * a.h);
+  const fanart = of(/^Fanart - Background/i);
+  const shots = of(/^Screenshot - (Gameplay|Game Title)/i).concat(of(/^Screenshot/i)).filter((x, i, a) => a.indexOf(x) === i);
+  const big = (list) => list.filter((i) => i.w >= 1280 && i.w / i.h >= 1.2);
+  const desc = /<meta name="description" content="([^"]*)"/i.exec(page);
+  return {
+    lbId: pick.id,
+    platform: pick.platform,
+    images: {
+      // fondo: fanart grande → captura grande → el resto (lo más grande primero)
+      hero: [...big(fanart), ...big(shots), ...fanart, ...shots].map((i) => i.url).filter((u, i, a) => a.indexOf(u) === i),
+      cover: of(/^Box - Front/i).map((i) => i.url),
+      logo: of(/^Clear Logo/i).map((i) => i.url)
+    },
+    screenshots: shots.slice(0, 8).map((i) => ({ thumb: i.thumb, full: i.url })),
+    data: { short: desc ? shortText(decodeAttr(desc[1]), 600) : '', platforms: pick.platform ? [pick.platform] : [] }
+  };
+}
 
 async function fromMsStore(name) {
   const d = await getJson(`${MS_CATALOG}/productFamilies/autosuggest?market=ES&languages=es-ES,en-US&query=${encodeURIComponent(name)}&productFamilyNames=Games`);
@@ -792,8 +856,49 @@ const short = (u) => String(u).replace(/^https?:\/\//, '').slice(0, 110);
 
 const EXT = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif', 'image/x-icon': '.ico', 'image/vnd.microsoft.icon': '.ico' };
 
-async function download(urls, base, tried) {
-  for (const url of [...new Set(urls.filter(Boolean))]) {
+/** Ancho y alto de una imagen PNG, JPEG, WebP o GIF (sin decodificarla). */
+function imageSize(b) {
+  try {
+    if (b.length > 24 && b.readUInt32BE(0) === 0x89504e47) return { w: b.readUInt32BE(16), h: b.readUInt32BE(20) };
+    if (b.length > 10 && b.toString('ascii', 0, 3) === 'GIF') return { w: b.readUInt16LE(6), h: b.readUInt16LE(8) };
+    if (b.length > 30 && b.toString('ascii', 0, 4) === 'RIFF' && b.toString('ascii', 8, 12) === 'WEBP') {
+      const kind = b.toString('ascii', 12, 16);
+      if (kind === 'VP8 ') return { w: b.readUInt16LE(26) & 0x3fff, h: b.readUInt16LE(28) & 0x3fff };
+      if (kind === 'VP8L') { const n = b.readUInt32LE(21); return { w: (n & 0x3fff) + 1, h: ((n >> 14) & 0x3fff) + 1 }; }
+      if (kind === 'VP8X') return { w: 1 + b.readUIntLE(24, 3), h: 1 + b.readUIntLE(27, 3) };
+    }
+    if (b[0] === 0xff && b[1] === 0xd8) {
+      let i = 2;
+      while (i + 9 < b.length) {
+        if (b[i] !== 0xff) { i++; continue; }
+        const m = b[i + 1];
+        if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return { w: b.readUInt16BE(i + 7), h: b.readUInt16BE(i + 5) };
+        i += 2 + b.readUInt16BE(i + 2);
+      }
+    }
+  } catch { /* formato raro */ }
+  return null;
+}
+
+// Un fondo tiene que verse nítido a pantalla completa: apaisado y de al menos 1280 px
+const HERO_OK = (sz) => !!sz && sz.w >= 1280 && sz.w / sz.h >= 1.2;
+const lowQuality = new Set(); // archivos guardados que no llegan a la calidad pedida
+
+/**
+ * Descarga la primera imagen válida. Con `good` (función de { w, h }), las que no la
+ * cumplen se saltan; si ninguna la cumple se guarda la más grande (y se apunta como
+ * de baja calidad para seguir buscando una mejor en otras fuentes).
+ */
+async function download(urls, base, tried, good) {
+  let best = null;
+  const save = (buf, type) => {
+    fs.mkdirSync(artDir, { recursive: true });
+    for (const old of Object.values(EXT)) { try { fs.unlinkSync(base + old); } catch { /* no existía */ } }
+    const file = base + (EXT[type] || '.img');
+    fs.writeFileSync(file, buf);
+    return file;
+  };
+  for (const url of [...new Set((urls || []).filter(Boolean))]) {
     try {
       const res = await request(url).catch((e) => { if (tried) tried.push(`${short(url)} → ${e.message}`); throw e; });
       let type = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
@@ -805,13 +910,26 @@ async function download(urls, base, tried) {
       }
       const buf = Buffer.from(await res.arrayBuffer());
       if (buf.length < 512 || buf.length > 20 * 1024 * 1024) { if (tried) tried.push(`${short(url)} → tamaño no válido`); continue; }
-      fs.mkdirSync(artDir, { recursive: true });
-      for (const old of Object.values(EXT)) { try { fs.unlinkSync(base + old); } catch { /* no existía */ } }
-      const file = base + (EXT[type] || '.img');
-      fs.writeFileSync(file, buf);
+      if (good) {
+        const sz = imageSize(buf);
+        if (!good(sz)) {
+          if (tried) tried.push(`${short(url)} → poca calidad (${sz ? `${sz.w}×${sz.h}` : '¿tamaño?'})`);
+          const area = sz ? sz.w * Math.min(sz.h, sz.w) : 0;
+          if (!best || area > best.area) best = { buf, type, area };
+          continue;
+        }
+      }
+      const file = save(buf, type);
+      lowQuality.delete(file);
       if (tried) tried.push(`${short(url)} → OK`);
       return file;
     } catch { /* probar la siguiente */ }
+  }
+  if (best) {
+    const file = save(best.buf, best.type);
+    lowQuality.add(file);
+    if (tried) tried.push('   (se usa la mejor que había)');
+    return file;
   }
   return null;
 }
@@ -865,6 +983,7 @@ async function getMeta(game, opts = {}) {
 
   const p = (async () => {
     const query = opts.query || (cached && cached.query) || cleanName(game.name);
+    const step = (text) => { try { if (onStep) onStep(game, text); } catch { /* nada */ } };
     const sources = [];
     let data = {};
     let steamId = (!opts.query && game.steamAppId) || null;
@@ -873,8 +992,10 @@ async function getMeta(game, opts = {}) {
 
     try {
       // 1. Steam
+      step('Buscando en Steam');
       if (!steamId) steamId = await steamSearch(query).catch(() => null);
       if (steamId) {
+        step('Leyendo la ficha de Steam');
         const [det, rev] = await Promise.all([steamDetails(steamId).catch(() => null), steamReviews(steamId).catch(() => null)]);
         if (det) { data = { ...det, reviews: rev }; sources.push('steam'); }
         else steamId = null;
@@ -883,6 +1004,7 @@ async function getMeta(game, opts = {}) {
       // 2. GOG (si Steam no lo tiene)
       let gog = null;
       if (!steamId) {
+        step('Buscando en GOG');
         gog = await fromGog(query).catch(() => null);
         if (gog) { sources.push('gog'); data = merge(data, gog.data); }
       }
@@ -891,6 +1013,7 @@ async function getMeta(game, opts = {}) {
       //    IGN, GameSpot…), las plataformas y sirve igual para juegos de consola
       let extras = null;
       {
+        step('Buscando en Wikipedia y Wikidata');
         wiki = await fromWiki(query).catch(() => null);
         if (wiki) {
           sources.push('wikipedia');
@@ -931,6 +1054,7 @@ async function getMeta(game, opts = {}) {
       let ms = null;
       const askMs = async () => {
         if (ms === null) {
+          step('Buscando en Microsoft Store');
           ms = (await fromMsStore(query).catch(() => null)) || false;
           if (ms) { sources.push('microsoft'); data = merge(data, ms.data); }
         }
@@ -939,28 +1063,68 @@ async function getMeta(game, opts = {}) {
       if (!steamId) await askMs();
       const mi = () => (ms && ms.images) || {};
 
+      // LaunchBox: cuando falta un fondo nítido, capturas o carátula (sobre todo juegos de consola)
+      let lb = null;
+      const askLb = async () => {
+        if (lb === null) {
+          step('Buscando fondos y capturas en LaunchBox');
+          lb = (await fromLaunchBox(query).catch((e) => { log(`   LaunchBox: ${e.message}`); return null; })) || false;
+          if (lb) {
+            sources.push('launchbox');
+            if (!data.screenshots || !data.screenshots.length) data.screenshots = lb.screenshots;
+            data = merge(data, lb.data);
+          }
+        }
+        return lb ? lb.images : {};
+      };
+      const li = () => (lb && lb.images) || {};
+      if (!steamId || !(data.screenshots && data.screenshots.length)) await askLb();
+
       const shotsFull = () => (data.screenshots || []).slice(0, 2).map((x) => x.full);
       const wikiBig = () => ((extras && extras.images) || []).filter((i) => i.width >= 640).slice(0, 2).map((i) => i.full);
       const lists = {
-        cover: () => [...(sa.cover || []), steamArt && `${steamArt}/library_600x900.jpg`, gi.cover, ...(mi().cover || []), wi.cover, ...(sa.header || []), sArt.header],
+        cover: () => [...(sa.cover || []), steamArt && `${steamArt}/library_600x900.jpg`, gi.cover, ...(mi().cover || []), ...(li().cover || []), wi.cover, ...(sa.header || []), sArt.header],
         // fondo: arte de Steam → fondo de GOG → fondo de Microsoft Store → capturas grandes
-        hero: () => [...(sa.hero || []), steamArt && `${steamArt}/library_hero.jpg`, gi.hero, ...(mi().hero || []), sArt.background, ...shotsFull(), ...wikiBig()],
-        logo: () => [...(sa.logo || []), steamArt && `${steamArt}/logo.png`, ...(mi().logo || []), wi.logo],
+        hero: () => [...(sa.hero || []), steamArt && `${steamArt}/library_hero.jpg`, gi.hero, ...(mi().hero || []), ...(li().hero || []), ...shotsFull(), ...wikiBig()],
+        logo: () => [...(sa.logo || []), steamArt && `${steamArt}/logo.png`, ...(mi().logo || []), ...(li().logo || []), wi.logo],
         icon: () => [...steamIconUrls, ...(sa.icon || []), gi.icon, ...(mi().icon || []), wi.icon]
       };
       const tried = { cover: [], hero: [], logo: [], icon: [] };
-      const get = (kind) => (kind === 'icon' || want(kind) ? download(lists[kind](), base(kind), tried[kind]) : null);
+      step('Descargando portada, fondo, logo e icono');
+      const get = (kind) => (kind === 'icon' || want(kind) ? download(lists[kind](), base(kind), tried[kind], kind === 'hero' ? HERO_OK : null) : null);
       let [cover, hero, logo, icon] = await Promise.all(['cover', 'hero', 'logo', 'icon'].map(get));
 
       // ¿Falta algo? Segunda pasada con Microsoft Store (aunque el juego esté en Steam)
-      if (ms === null && ((!cover && want('cover')) || (!hero && want('hero')) || !icon)) {
+      const heroLow = () => !hero || lowQuality.has(hero);
+      if (ms === null && ((!cover && want('cover')) || (heroLow() && want('hero')) || !icon)) {
         await askMs();
         if (ms) {
           if (!cover && want('cover')) cover = await download(ms.images.cover, base('cover'), tried.cover);
-          if (!hero && want('hero')) hero = await download(ms.images.hero, base('hero'), tried.hero);
+          if (heroLow() && want('hero')) {
+            // si la de Microsoft Store tampoco es buena, se queda la que ya había
+            const better = await download(ms.images.hero, base('hero') + '-ms', tried.hero, HERO_OK);
+            if (better && !lowQuality.has(better)) {
+              if (hero) { try { fs.unlinkSync(hero); } catch { /* nada */ } }
+              hero = better;
+            } else if (better && !hero) {
+              hero = better;
+            } else if (better) { try { fs.unlinkSync(better); } catch { /* nada */ } lowQuality.delete(better); }
+          }
           if (!logo && want('logo')) logo = await download(ms.images.logo, base('logo'), tried.logo);
           if (!icon) icon = await download(ms.images.icon, base('icon'), tried.icon);
         }
+      }
+      // el fondo sigue sin ser nítido (o no hay): LaunchBox, que casi siempre tiene fanart o capturas
+      if (lb === null && want('hero') && heroLow()) {
+        await askLb();
+        if (lb && lb.images.hero.length) {
+          const better = await download(lb.images.hero, base('hero') + '-lb', tried.hero, HERO_OK);
+          if (better && (!hero || !lowQuality.has(better))) {
+            if (hero && hero !== better) { try { fs.unlinkSync(hero); } catch { /* nada */ } }
+            hero = better;
+          } else if (better) { try { fs.unlinkSync(better); } catch { /* nada */ } lowQuality.delete(better); }
+        }
+        if (!cover && want('cover') && lb) cover = await download(lb.images.cover, base('cover'), tried.cover);
       }
       // sin clasificación por edad: Microsoft Store la tiene casi siempre (PEGI/ESRB/IARC)
       if (!data.age) await askMs();
@@ -1010,4 +1174,4 @@ function cached(id) {
   return toPublic(db.getInfo(id));
 }
 
-module.exports = { init, logFile, getMeta, cached, stripHtml, norm, namesMatch, fromWiki, wdMetacritic, parseReviews, cleanName, wikiExtras, normAge };
+module.exports = { init, logFile, getMeta, cached, stripHtml, norm, namesMatch, fromWiki, wdMetacritic, parseReviews, cleanName, wikiExtras, normAge, fromLaunchBox, imageSize };

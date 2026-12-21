@@ -7,6 +7,9 @@
  */
 (() => {
   const themeUrls = {};
+  const demoSeen = new Set();
+  const stepListeners = [];
+  const demoDelay = Number(new URLSearchParams(location.search).get('delay') || 60);
   function demoTheme(id) {
     if (themeUrls[id]) return themeUrls[id];
     const rate = 22050, secs = 4, n = rate * secs;
@@ -145,6 +148,15 @@
     },
     openFolder: async () => {},
     getMeta: async (id) => {
+      // simula la búsqueda en internet (con sus pasos) la primera vez
+      if (!demoSeen.has(id)) {
+        demoSeen.add(id);
+        const g = games.find((x) => x.id === id);
+        for (const st of ['Buscando en Steam', 'Buscando en Wikipedia y Wikidata', 'Buscando fondos y capturas en LaunchBox', 'Descargando portada, fondo, logo e icono']) {
+          stepListeners.forEach((f) => f({ id, name: g ? g.name : id, step: st }));
+          await new Promise((r) => setTimeout(r, demoDelay));
+        }
+      }
       await delay(250);
       const i = Number(id.replace('demo', ''));
       if (i === 10) return null; // un juego sin información, para ver ese caso
@@ -181,6 +193,7 @@
     refetchMeta: async () => ({ total: 1, found: 0 }),
     onMetaProgress: () => {},
     onMetaUpdated: () => {},
+    onMetaStep: (cb) => stepListeners.push(cb),
     rateGame: async (id, rating) => { games.find((x) => x.id === id).userRating = rating; return true; },
     getAudio: async () => ({ musicMode: 'builtin', musicPath: null, musicVolume: 0.45, sfxVolume: 0.7, tracks: [], sfxFiles: {} }),
     pickMusic: async () => null,

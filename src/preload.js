@@ -44,6 +44,7 @@ contextBridge.exposeInMainWorld('aurora', {
   setGameThemes: (on) => ipcRenderer.invoke('set-game-themes', on),
   onMetaProgress: on('meta-progress'),
   onMetaUpdated: on('meta-updated'),
+  onMetaStep: on('meta-step'),
   pickMusic: (kind) => ipcRenderer.invoke('pick-music', kind),
   openSoundsFolder: () => ipcRenderer.invoke('open-sounds-folder'),
   minimize: () => ipcRenderer.invoke('minimize'),

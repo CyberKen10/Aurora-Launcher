@@ -217,7 +217,7 @@ async function steamTheme(id, appId, log) {
  *  game: { id, dir }   override: ruta elegida por el usuario   appId: Steam
  *  download: false → sólo lo que ya hay en disco (no descarga nada)
  */
-async function getTheme(game, { override, appId, download: allowDownload = true, log = () => {} } = {}) {
+async function getTheme(game, { override, appId, download: allowDownload = true, log = () => {}, step = () => {} } = {}) {
   if (override && fs.existsSync(override)) return { file: override, source: 'tuya' };
   const local = localTheme(game.dir);
   if (local) return { file: local, source: 'carpeta' };
@@ -227,6 +227,7 @@ async function getTheme(game, { override, appId, download: allowDownload = true,
   if (inflight.has(game.id)) return inflight.get(game.id);
   const job = (async () => {
     try {
+      step('Descargando su música (tráiler oficial de Steam)');
       const f = await steamTheme(game.id, String(appId), log);
       if (f) return { file: f, source: 'steam' };
     } catch (err) { log(`tema de "${game.id}": ${err.message}`); }

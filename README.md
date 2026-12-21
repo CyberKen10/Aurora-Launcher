@@ -87,8 +87,7 @@ Cada cambio que se sube a `main` se compila solo y se publica en
   (con fundido; la música del menú baja mientras tanto). Ver
   [Música de cada juego](#música-de-cada-juego).
 - **Se ven los juegos de la izquierda**: el juego anterior al seleccionado se
-  queda asomando en el borde y debajo pone cuántos hay a la izquierda
-  (`‹ 5`); al hacer clic vuelves hacia atrás.
+  queda asomando en el borde, así se sabe que hay más; al hacer clic vuelves a él.
 - **Sonidos de interfaz** suaves con eco, cada uno **sustituible por el tuyo**.
 - **Menú de opciones** por juego: cambiar portada, cambiar fondo, renombrar,
   **elegir ejecutable**, abrir ubicación y ocultar.
@@ -158,21 +157,36 @@ Para cada juego se prueban varias fuentes y se combinan:
 4. **Microsoft Store** (catálogo público, sin clave): fondo en alta resolución,
    carátula, descripción y valoración de los jugadores de muchísimos juegos de
    consola (Xbox 360 retrocompatibles, Xbox One/Series) y de PC.
+5. **LaunchBox Games DB** (base de datos abierta de los lanzadores de juegos,
+   sin clave): fondos (*fanart*) y capturas a tamaño completo (hasta 4K),
+   carátulas y logos de casi cualquier juego, también de PS2, PS3, Nintendo…
+   Se usa cuando las demás fuentes no tienen un fondo nítido o capturas.
 
 **Imagen de fondo**: arte oficial de Steam (con su ruta actual) → fondo de GOG →
-fondo de Microsoft Store → una captura grande del juego. Si no hay ninguna, se
-usa la portada difuminada.
+fondo de Microsoft Store → fondo o captura de LaunchBox → una captura grande del
+juego. Sólo valen imágenes **nítidas**: apaisadas y de al menos 1280 px de ancho
+(se mide cada imagen al descargarla); las pequeñas se saltan y se sigue buscando
+en la siguiente fuente. Si no hay ninguna, de fondo va **la portada nítida a la
+mayor resolución que haya** (nunca difuminada).
 
 **Carátulas**: se ven enteras, sin recortar. Si no son cuadradas, se colocan
 sobre una versión difuminada de sí mismas. En la pantalla de inicio, la portada del
 juego se muestra además en grande a la derecha, en todos los juegos que la
-tengan (con su imagen de fondo detrás o, si no tiene, su portada difuminada).
+tengan (con su imagen de fondo detrás o, si no tiene, su propia portada).
 
 **Iconos**: se descargan de internet: el icono oficial en alta resolución de
 Steam, el de GOG o el de Wikidata. Solo si no aparece en ningún sitio se usa
 el icono grande (256 px) que lleva el propio `.exe`.
 
 Ninguna fuente necesita clave, cuenta ni configuración.
+
+**Al abrir Aurora** (tras la animación) se prepara toda la biblioteca: la
+información, las imágenes y la música de cada juego, con una barra de progreso,
+el juego y lo que se está buscando (*Buscando en Steam*, *Buscando fondos y
+capturas en LaunchBox*, *Descargando su música*…). Cualquier tecla o **A** en el
+mando entra ya y la carga sigue en segundo plano. Mientras se busca algo en
+internet (también con *Buscar información…*), abajo a la derecha se ve qué
+juego y qué paso.
 
 Solo se aceptan resultados cuyo nombre coincida con el del juego. Si sale el
 juego equivocado o no encuentra nada, usa **⋯ → Buscar información…** y escribe

@@ -1047,7 +1047,8 @@ function registerIpc() {
       override: typeof ov.theme === 'string' ? ov.theme : null,
       appId,
       download: opts.download !== false,
-      log: themeLog
+      log: themeLog,
+      step: (text) => { win && !win.isDestroyed() && win.webContents.send('meta-step', { id: g.id, name: publicGame(g).name, step: text }); }
     }).catch(() => null);
     return r ? { url: toMediaUrl(r.file), source: r.source } : null;
   });
@@ -1331,7 +1332,9 @@ app.whenReady().then(async () => {
   migrateArtDir();
   metadata.init({
     fetch: (url, opts) => net.fetch(url, opts),
-    artDir: path.join(dataDir(), 'art')
+    artDir: path.join(dataDir(), 'art'),
+    // qué se está buscando ahora mismo (se ve en la pantalla de carga y abajo a la derecha)
+    step: (g, text) => { win && !win.isDestroyed() && win.webContents.send('meta-step', { id: g.id, name: g.name, step: text }); }
   });
   theme.init({ fetch: (url, opts) => net.fetch(url, opts), dir: path.join(dataDir(), 'temas') });
   registerIpc();

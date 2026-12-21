@@ -130,6 +130,20 @@
     return null;
   }
 
+  /** El primer fondo nítido (apaisado y de 1200 px o más); si no hay, el más grande. */
+  async function sharpHero(list) {
+    let best = null;
+    for (const u of list) {
+      const ok = await loadImage(u);
+      if (!ok) continue;
+      const w = imgWidth.get(u) || 0;
+      if (w >= 1200 && (imgSize.get(u) || 0) >= 1.2) return u;
+      if (!best || w > (imgWidth.get(best) || 0)) best = u;
+    }
+    // uno pequeño se vería borroso a pantalla completa: mejor la portada
+    return best && (imgWidth.get(best) || 0) >= 960 ? best : null;
+  }
+
   function dominantColor(dataUrl) {
     return new Promise((resolve) => {
       const img = new Image();
@@ -182,12 +196,19 @@
       const [cover, hero, logo, icon] = await Promise.all([
         // propias → guardadas en la base de datos → CDN de Steam
         firstImage([g.cover, g.metaCover, steam && `${steam}/library_600x900.jpg`, steam && `${steam}/header.jpg`].filter(Boolean)),
-        firstImage([g.hero, g.metaHero, steam && `${steam}/library_hero.jpg`].filter(Boolean)),
+        sharpHero([g.hero, g.metaHero, steam && `${steam}/library_hero.jpg`].filter(Boolean)),
         firstImage([g.logo, g.metaLogo, steam && `${steam}/logo.png`].filter(Boolean)),
         // icono de internet (Steam / GOG / Wikidata) y, si no hay, el del propio juego
         firstImage([g.metaIcon].filter(Boolean)).then((ic) => ic || api.getIcon(g.id).catch(() => null))
       ]);
       Object.assign(a, { cover, hero, logo, icon });
+      // sin fondo, de fondo va la portada: la de más resolución que haya
+      if (!hero && cover) {
+        const alts = [g.cover, g.metaCover, steam && `${steam}/library_600x900_2x.jpg`].filter((u) => u && u !== cover);
+        let big = cover;
+        for (const u of alts) if (await loadImage(u) && (imgWidth.get(u) || 0) > (imgWidth.get(big) || 0)) big = u;
+        a.coverBig = big;
+      }
       if (icon && !cover) a.color = await dominantColor(icon);
       a.ready = true;
       return a;
@@ -308,12 +329,6 @@
       }
     }
     el.row.style.transform = `translateX(${-state.sel * (tilePx + gapPx)}px)`;
-    const more = $('#rowMore');
-    if (more) {
-      more.hidden = state.sel < 1;
-      more.textContent = `‹ ${state.sel}`;
-      more.title = state.sel === 1 ? '1 juego a la izquierda' : `${state.sel} juegos a la izquierda`;
-    }
     updateDetails(!immediate);
     scheduleTheme();
   }
@@ -428,7 +443,8 @@
   function backgroundFor(g) {
     const a = art.get(g.id) || {};
     if (a.hero) return [`hero:${g.id}`, `url("${a.hero}")`, 'image'];
-    if (a.cover) return [`cover:${g.id}`, `url("${a.cover}")`, 'blur'];
+    // sin fondo ni capturas: la portada nítida (la de más resolución), nunca difuminada
+    if (a.cover) return [`cover:${g.id}`, `url("${a.coverBig || a.cover}")`, 'image'];
     return [`amb:${g.id}:${a.color || ''}`, a.color || hslToRgb(hashHue(g.name), 65, 45), 'ambient'];
   }
 
@@ -1842,9 +1858,33 @@
     if (!ok) toast('Todavía no hay búsquedas registradas');
   });
 
+  // ------------------------------------------------------------------
+  // Qué se está buscando en internet (pantalla de carga y aviso abajo a la derecha)
+  // ------------------------------------------------------------------
+  let netTimer = null;
+  let netCount = '';
+  function netStatus(name, step) {
+    if (preloadActive) {
+      $('#plGame').textContent = name || '';
+      $('#plStep').textContent = step || '';
+      return;
+    }
+    const t = $('#netText');
+    t.textContent = '';
+    if (netCount) t.append(`${netCount} · `);
+    if (name) t.appendChild(Object.assign(document.createElement('b'), { textContent: name }));
+    if (step) t.append(` — ${step}…`);
+    $('#netStatus').hidden = false;
+    clearTimeout(netTimer);
+    netTimer = setTimeout(() => { $('#netStatus').hidden = true; netCount = ''; }, 2600);
+  }
+  api.onMetaStep?.(({ name, step }) => netStatus(name, step));
+
   if (api.onMetaProgress) {
     api.onMetaProgress(({ done, total, name }) => {
-      if (done < total) toast(`Buscando información ${done + 1}/${total}: ${name}`);
+      netCount = done < total ? `${done + 1}/${total}` : '';
+      if (done < total) netStatus(name, 'Buscando información');
+      else { netCount = ''; toast(`Búsqueda terminada (${total} juegos)`); }
     });
     api.onMetaUpdated(({ id, meta }) => {
       const g = state.all.find((x) => x.id === id);
@@ -1950,7 +1990,7 @@
   };
 
   window.addEventListener('keydown', (e) => {
-    if (state.zone === 'boot') { skipBoot(); return; }
+    if (state.zone === 'boot') { bootKey(); return; }
     hideCursorSoon();
 
     // Búsqueda en la biblioteca
@@ -1991,11 +2031,6 @@
     if (state.zone !== 'row') setZone('row');
     if (i === state.sel) activateSelected();
     else { state.sel = i; updateSelection(false); Sfx.play('move'); }
-  });
-  $('#rowMore')?.addEventListener('click', () => {
-    if (state.phase !== 'home') return;
-    if (state.zone !== 'row') setZone('row');
-    moveSel(-1);
   });
   el.row.addEventListener('contextmenu', (e) => {
     const t = e.target.closest('.tile');
@@ -2080,7 +2115,7 @@
             pad.held[act] = true;
             pad.next[act] = now + 380;
             if (act === 'guide') { if (api.toggleOverlay) api.toggleOverlay(); else handle('home'); }
-            else if (state.zone === 'boot') skipBoot(); else { hideCursorSoon(); handle(act); }
+            else if (state.zone === 'boot') bootKey(); else { hideCursorSoon(); handle(act); }
           } else if (['up', 'down', 'left', 'right'].includes(act) && now >= pad.next[act]) {
             pad.next[act] = now + 115;
             handle(act);
@@ -2101,9 +2136,67 @@
   // ------------------------------------------------------------------
 
   let bootDone = false;
+  let preloadActive = false;
+  let bootStage = 'anim';
+  let skipAnim = () => {};
+  let skipPreload = () => {};
+  /** Tecla o botón durante el arranque: corta la animación o salta la precarga. */
+  function bootKey() {
+    if (bootStage === 'anim') skipAnim();
+    else skipPreload();
+  }
+
+  /**
+   * Antes de entrar: información, imágenes y música de todos los juegos. Si se salta,
+   * sigue en segundo plano (con el aviso de abajo a la derecha).
+   */
+  function preloadLibrary() {
+    const list = state.games.slice();
+    if (!list.length) return Promise.resolve();
+    const total = list.length;
+    let done = 0;
+    preloadActive = true;
+    $('#preload').hidden = false;
+    const paint = () => {
+      $('#plBar').style.width = `${Math.round((done / total) * 100)}%`;
+      $('#plCount').textContent = `${done} de ${total} juegos`;
+    };
+    paint();
+    const queue = list.slice();
+    const one = async (g) => {
+      if (preloadActive) netStatus(g.name, 'Buscando información');
+      await loadMeta(g).catch(() => {});
+      await Promise.race([resolveArt(g), wait(15000)]).catch(() => {});
+      if (state.settings.gameThemes !== false && api.getTheme) {
+        if (preloadActive) netStatus(g.name, 'Buscando su música');
+        await api.getTheme(g.id).catch(() => null);
+      }
+    };
+    const worker = async () => {
+      while (queue.length) {
+        const g = queue.shift();
+        await one(g);
+        done++;
+        if (preloadActive) paint();
+        else if (done < total) { netCount = `${done}/${total}`; }
+      }
+    };
+    const all = Promise.all([worker(), worker(), worker()]);
+    all.then(() => {
+      if (preloadActive || !total) return;
+      netCount = '';
+      clearTimeout(netTimer);
+      // los últimos pasos pueden llegar justo después: se oculta un poco más tarde
+      setTimeout(() => { $('#netStatus').hidden = true; }, 400);
+      toast('Biblioteca lista: información y música de todos tus juegos');
+    });
+    return all;
+  }
+
   function skipBoot() {
     if (bootDone) return;
     bootDone = true;
+    preloadActive = false;
     el.boot.classList.add('done');
     setTimeout(() => el.body.classList.remove('booting'), 1000);
     setZone(state.games.length ? 'row' : 'empty');
@@ -2116,9 +2209,18 @@
     Sfx.setEnabled(state.settings.sound);
     await loadAudio().catch((e) => console.warn('Audio:', e));
     Sfx.play('boot');
-    const [games] = await Promise.all([api.getGames(), wait(3900), Ambient.playBoot($('#bootCanvas'))]);
+    const animSkipped = new Promise((r) => { skipAnim = r; });
+    const gamesP = api.getGames();
+    await Promise.race([Promise.all([gamesP, wait(3900), Ambient.playBoot($('#bootCanvas'))]), animSkipped.then(() => gamesP)]);
+    const games = await gamesP;
     applyGames(games || []);
-    // da tiempo a que cargue el fondo del primer juego antes de mostrarlo
+    // 2) precarga de todo (información, imágenes y música) hasta que acabe o se salte
+    bootStage = 'preload';
+    if (!Music.playing) Music.play(4000);
+    const skipped = new Promise((r) => { skipPreload = r; });
+    $('#plSkip').onclick = () => skipPreload();
+    await Promise.race([preloadLibrary(), skipped]);
+    $('#preload').hidden = true;
     if (state.rowGames[0]) await Promise.race([resolveArt(state.rowGames[0]), wait(900)]).then(() => updateSelection(true));
     skipBoot();
   }

@@ -41,7 +41,6 @@
 
     <section id="rowWrap" aria-label="Tus juegos">
       <div id="row" role="listbox" aria-orientation="horizontal"></div>
-      <button id="rowMore" type="button" hidden></button>
     </section>
 
     <section id="details" aria-live="polite">
@@ -244,7 +243,18 @@
     <canvas id="bootCanvas"></canvas>
     <div class="boot-aurora"></div>
     <div class="boot-word">AURORA</div>
+    <!-- Precarga: información, imágenes y música de todos los juegos antes de entrar -->
+    <div id="preload" hidden>
+      <div class="pl-title">Preparando tu biblioteca</div>
+      <div class="pl-bar"><i id="plBar"></i></div>
+      <div class="pl-line"><b id="plGame"></b><span id="plStep"></span></div>
+      <div class="pl-count" id="plCount"></div>
+      <button class="pl-hint" id="plSkip" type="button">Pulsa cualquier tecla o <b>A</b> para saltar · se seguirá cargando en segundo plano</button>
+    </div>
   </section>
+
+  <!-- Lo que se está buscando en internet ahora mismo -->
+  <div id="netStatus" role="status" hidden><span class="ns-spin"></span><span id="netText"></span></div>
 
   <div id="flash" aria-hidden="true"></div>
   <div id="toast" role="status" hidden></div>
