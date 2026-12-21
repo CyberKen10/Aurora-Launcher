@@ -93,6 +93,7 @@
     playtime: i < 5 ? (i + 1) * 3.7 * 3600000 : 0,
     userRating: i === 1 ? 4 : 0,
     sessions: i < 5 ? 3 + i * 4 : 0,
+    inGameBar: true,
     source: 'C:\\Juegos'
   }));
 

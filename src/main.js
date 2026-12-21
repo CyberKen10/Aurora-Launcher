@@ -128,7 +128,7 @@ function publicGame(g) {
     hero: toMediaUrl(own.hero),
     logo: toMediaUrl(own.logo),
     hidden: !!ov.hidden,
-    inGameBar: !!ov.inGameBar,
+    inGameBar: ov.inGameBar !== false, // activada por defecto (salvo que la quites)
     barFocus: !!ov.barFocus,
     lastPlayed: st.last_played || 0,
     // incluye la partida en curso
@@ -419,7 +419,8 @@ function setCurrent(c) {
 // ---------- Barra dentro del juego (DirectX 9/11/12, OpenGL y Vulkan) ----------
 
 function inGameEnabled(id) {
-  return ingame.supported() && !!(config.get().overrides[id] || {}).inGameBar;
+  // activada por defecto en todos los juegos; los que tienen antitrampas se saltan al abrirlos
+  return ingame.supported() && (config.get().overrides[id] || {}).inGameBar !== false;
 }
 
 /**
@@ -1230,7 +1231,7 @@ function registerIpc() {
     }
     config.update((c) => {
       c.overrides[id] = { ...(c.overrides[id] || {}) };
-      if (on) c.overrides[id].inGameBar = true; else delete c.overrides[id].inGameBar;
+      if (on) delete c.overrides[id].inGameBar; else c.overrides[id].inGameBar = false;
     });
     if (on) await ingame.registerVulkanLayer(dataDir()).catch(() => false);
     inGameLog(`"${g.name}": barra dentro del juego ${on ? 'activada' : 'desactivada'}`);
@@ -1350,8 +1351,8 @@ app.whenReady().then(async () => {
   });
   xinput.start();
 
-  // capa de Vulkan registrada si algún juego tiene la barra dentro activada
-  if (ingame.supported() && Object.values(config.get().overrides || {}).some((o) => o && o.inGameBar)) {
+  // capa de Vulkan registrada (la barra dentro del juego viene activada por defecto)
+  if (ingame.supported() && ingame.available()) {
     ingame.registerVulkanLayer(dataDir()).catch(() => {});
   }
 });

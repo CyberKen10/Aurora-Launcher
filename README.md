@@ -225,11 +225,14 @@ El tiempo jugado se cuenta para los juegos que el launcher abre directamente
 Normalmente la barra rápida es una ventana que se pone encima del juego. Con
 algunos juegos eso no basta: en **pantalla completa exclusiva** Windows no deja
 ver nada encima, y otros juegos salen de pantalla completa en cuanto aparece
-otra ventana. Para esos juegos puedes **meter la barra dentro del propio juego**:
+otra ventana. Por eso la barra va **dentro del propio juego**, y viene
+**activada por defecto en todos los juegos**: abre el juego desde Aurora y
+pulsa el botón central del mando.
 
-1. En la biblioteca, abre las opciones del juego (botón ··· o Tab).
-2. Elige **Barra dentro del juego: activada**.
-3. Abre el juego desde Aurora y pulsa el botón central del mando.
+- Los juegos con **antitrampas** se saltan solos (la barra va por encima, como
+  una ventana), salvo que desactives la comprobación en Ajustes.
+- Para quitarla en un juego: opciones del juego (botón ··· o Tab) →
+  **Barra dentro del juego: desactivada**.
 
 Cómo funciona:
 
