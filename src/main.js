@@ -572,7 +572,7 @@ function registerIpc() {
       try { exe = shell.readShortcutLink(exe).target || exe; } catch { /* se usa el .lnk */ }
     }
     if (/\.exe$/i.test(exe)) {
-      const base = path.join(app.getPath('userData'), 'cache', 'icons', g.id);
+      const base = path.join(dataDir(), 'icons', g.id);
       const cached = ['.png', '.ico'].map((e) => base + e).find((f) => fs.existsSync(f));
       const file = cached || await extractIcon(exe, base);
       if (file) return toMediaUrl(file);
@@ -780,6 +780,34 @@ function registerIpc() {
   ipcMain.handle('quit', () => app.quit());
 }
 
+/**
+ * Carpeta de imágenes descargadas. Antes era %APPDATA%\Aurora Launcher\cache, pero en
+ * Windows esa es la misma carpeta que la caché del navegador interno (Cache), que
+ * Chromium puede vaciar: las portadas y fondos desaparecían al reiniciar.
+ */
+function dataDir() {
+  return path.join(app.getPath('userData'), 'Datos');
+}
+
+function migrateArtDir() {
+  const oldArt = path.join(app.getPath('userData'), 'cache', 'art');
+  const newArt = path.join(dataDir(), 'art');
+  try {
+    fs.mkdirSync(newArt, { recursive: true });
+    if (fs.existsSync(oldArt)) {
+      for (const f of fs.readdirSync(oldArt)) {
+        try { fs.renameSync(path.join(oldArt, f), path.join(newArt, f)); } catch { /* ya no está */ }
+      }
+    }
+    // las rutas guardadas en la base de datos apuntan a la carpeta nueva
+    for (const col of ['cover', 'hero', 'logo', 'icon']) {
+      db.run(`UPDATE game_info SET ${col} = REPLACE(${col}, ?, ?) WHERE ${col} LIKE ?`, [oldArt, newArt, `${oldArt}%`]);
+    }
+  } catch (e) {
+    console.error('No se pudieron mover las imágenes:', e);
+  }
+}
+
 function dbFile() {
   return path.join(app.getPath('userData'), 'aurora.sqlite');
 }
@@ -793,9 +821,10 @@ app.whenReady().then(async () => {
   });
 
   await db.open(dbFile());
+  migrateArtDir();
   metadata.init({
     fetch: (url, opts) => net.fetch(url, opts),
-    artDir: path.join(app.getPath('userData'), 'cache', 'art')
+    artDir: path.join(dataDir(), 'art')
   });
   registerIpc();
   createWindow();

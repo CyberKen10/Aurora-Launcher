@@ -88,9 +88,17 @@ function flush() {
   if (!db || !file) return;
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
+    const data = Buffer.from(db.export());
     const tmp = `${file}.tmp`;
-    fs.writeFileSync(tmp, Buffer.from(db.export()));
-    fs.renameSync(tmp, file);
+    fs.writeFileSync(tmp, data);
+    try {
+      fs.renameSync(tmp, file);
+    } catch {
+      // en Windows el antivirus o la indexación pueden tener el archivo abierto
+      // y el cambio de nombre falla: se escribe directamente
+      fs.writeFileSync(file, data);
+      try { fs.unlinkSync(tmp); } catch { /* da igual */ }
+    }
   } catch (e) {
     console.error('No se pudo guardar la base de datos:', e);
   }

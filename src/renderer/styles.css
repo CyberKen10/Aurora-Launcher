@@ -84,6 +84,25 @@ kbd {
   transition: opacity .6s var(--ease);
 }
 
+/* Juegos sin imagen panorámica: carátula nítida a la derecha sobre su propio color */
+#bgPoster {
+  position: absolute;
+  right: 7vw;
+  top: 51.5%;
+  height: 44vh;
+  max-width: 34vw;
+  object-fit: contain;
+  border-radius: 1.6vh;
+  box-shadow: 0 3vh 8vh rgba(0,0,0,.6), 0 0 0 1px rgba(255,255,255,.08);
+  opacity: 0;
+  transform: translate(var(--px, 3vw), -50%) scale(.97);
+  transition: opacity .7s var(--ease), transform .9s var(--ease);
+  pointer-events: none;
+}
+#bgPoster.show { opacity: 1; transform: translate(0, -50%) scale(1); }
+body.hub-open #bgPoster, body.launching #bgPoster, body.cc-open #bgPoster { opacity: 0; }
+.bg-layer.blurred { filter: blur(60px) saturate(1.5) brightness(.55) !important; }
+
 /* ---------------- Home ---------------- */
 
 #home {

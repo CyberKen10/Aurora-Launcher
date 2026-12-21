@@ -778,7 +778,10 @@ async function getMeta(game, opts = {}) {
   if (cached && !opts.force && !opts.query) {
     const ttl = cached.status === 'found' ? TTL_FOUND : TTL_NOT_FOUND;
     const old = cached.status === 'found' && ((cached.data && cached.data.v) || 1) < META_VERSION;
-    if (!old && Date.now() - cached.fetched_at < ttl) return toPublic(cached);
+    // alguna imagen guardada ya no está en el disco: se vuelve a descargar (con el nombre que buscaste)
+    const lost = cached.status === 'found' && ['cover', 'hero', 'logo', 'icon'].some((k) => cached[k] && !fs.existsSync(cached[k]));
+    if (lost) log(`"${game.name}" → faltan imágenes guardadas, se vuelven a descargar`);
+    if (!old && !lost && Date.now() - cached.fetched_at < ttl) return toPublic(cached);
   }
   if (inflight.has(game.id)) return inflight.get(game.id);
 

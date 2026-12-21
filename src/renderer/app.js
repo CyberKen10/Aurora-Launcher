@@ -330,6 +330,19 @@
     cur.style.setProperty('--dx', `${dir * 3}%`);
     if (cur.classList.contains('show')) { cur.classList.remove('show'); cur.classList.add('leave'); }
 
+    // carátula nítida a la derecha cuando el fondo es la carátula difuminada
+    const poster = $('#bgPoster');
+    const posterUrl = mode === 'blur' ? ((String(css).match(/^url\("(.*)"\)$/) || [])[1] || null) : null;
+    poster.classList.remove('show');
+    if (mode === 'blur' && posterUrl) {
+      poster.style.setProperty('--px', `${dir * 3}vw`);
+      setTimeout(() => {
+        if (bgKey !== key) return;
+        poster.src = posterUrl;
+        poster.classList.add('show');
+      }, 260);
+    }
+
     if (mode === 'ambient') {
       Ambient.setTint(css);
       return;

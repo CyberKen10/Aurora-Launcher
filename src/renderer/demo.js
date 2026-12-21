@@ -37,14 +37,14 @@
       <rect width="${w}" height="${h}" fill="url(#sun)"/>
       <polygon points="0,${h} ${peaks} ${w},${h}" fill="url(#m)" opacity=".85"/>
       <polygon points="0,${h} ${peaks2} ${w},${h}" fill="#000" opacity=".75"/>
-      ${title ? `<text x="${w / 2}" y="${h * 0.86}" text-anchor="middle" font-family="Segoe UI, sans-serif" font-weight="700" font-size="${w * 0.085}" fill="#fff" letter-spacing="${w * 0.006}">${title.toUpperCase()}</text>` : ''}
+      ${title ? `<text x="${w / 2}" y="${h * 0.86}" text-anchor="middle" font-family="Segoe UI, sans-serif" font-weight="700" font-size="${w * 0.085}" fill="#fff" letter-spacing="${w * 0.006}">${title.toUpperCase().replace(/&/g, "&amp;")}</text>` : ''}
     </svg>`;
     return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
   }
 
   function logo(title) {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="220" viewBox="0 0 900 220">
-      <text x="0" y="150" font-family="Segoe UI, sans-serif" font-weight="800" font-size="120" fill="#fff" textLength="${Math.min(880, title.length * 78)}" lengthAdjust="spacingAndGlyphs">${title.toUpperCase()}</text>
+      <text x="0" y="150" font-family="Segoe UI, sans-serif" font-weight="800" font-size="120" fill="#fff" textLength="${Math.min(880, title.length * 78)}" lengthAdjust="spacingAndGlyphs">${title.toUpperCase().replace(/&/g, "&amp;")}</text>
       <rect x="4" y="176" width="220" height="8" fill="#fff" opacity=".8"/></svg>`;
     return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
   }
