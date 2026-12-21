@@ -59,13 +59,14 @@
     name,
     type: i % 3 === 0 ? 'steam' : 'exe',
     steamAppId: null,
-    cover: i === 4 || i === 10 ? null : art(i + 1, 600, 600, i % 2 ? name : ''),
+    cover: i === 4 || i === 10 ? null : i === 2 ? art(i + 1, 600, 900, name) : i === 5 ? art(i + 1, 920, 430, name) : art(i + 1, 600, 600, i % 2 ? name : ''),
     hero: i === 4 || i === 10 || i === 7 ? null : art(i + 1, 1920, 1080, ''),
     logo: i % 2 === 0 && i !== 4 && i !== 10 ? logo(name) : null,
     hidden: false,
     lastPlayed: i < 5 ? Date.now() - i * day * 1.7 : 0,
     playtime: i < 5 ? (i + 1) * 3.7 * 3600000 : 0,
     userRating: i === 1 ? 4 : 0,
+    sessions: i < 5 ? 3 + i * 4 : 0,
     source: 'C:\\Juegos'
   }));
 
@@ -130,6 +131,8 @@
         reviews: i % 4 === 3 ? null : { score: pct > 90 ? 9 : pct > 80 ? 8 : 6, label: pct > 90 ? 'Extremadamente positivas' : pct > 80 ? 'Muy positivas' : 'Mayormente positivas', percent: pct, total: 1200 + i * 3456, positive: 0 }
       };
     },
+    playStats: async () => ({ totalMs: games.reduce((t, g) => t + (g.playtime || 0), 0), weekMs: 6.4 * 3600000, sessions: 47, played: 5,
+      top: [...games].sort((a, b) => b.playtime - a.playtime).slice(0, 3).map((g) => ({ id: g.id, name: g.name, ms: g.playtime })) }),
     dbStats: async () => ({ games: games.length, withInfo: games.length - 1, notFound: 1 }),
     refetchMeta: async () => ({ total: 1, found: 0 }),
     onMetaProgress: () => {},

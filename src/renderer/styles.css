@@ -194,13 +194,32 @@ kbd {
   place-items: center;
 }
 
+.tile-fill {
+  position: absolute;
+  inset: -12%;
+  background: center / cover no-repeat;
+  filter: blur(14px) saturate(1.3) brightness(.62);
+}
+.tile-fill.soft { filter: blur(22px) saturate(1.5) brightness(.55); opacity: .9; }
+.tile-cover {
+  position: relative;
+  max-width: 100%;
+  max-height: 100%;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 .4vh 1.4vh rgba(0,0,0,.55));
+}
 .tile-icon {
-  width: 46%;
-  height: 46%;
+  position: relative;
+  width: 64%;
+  height: 64%;
   object-fit: contain;
   filter: drop-shadow(0 .6vh 1.2vh rgba(0,0,0,.45));
   image-rendering: auto;
 }
+
+.tile-icon.small { width: 40%; height: 40%; }
 
 .tile-initials {
   font-size: 3.6vh;
@@ -1022,3 +1041,12 @@ body.hub-open .hub-section { animation: hubIn .7s .18s var(--ease) both; }
 #lightboxCount { position: absolute; bottom: 4vh; font-size: 1.8vh; color: var(--dim); }
 
 .hc-about.focus { transform: scale(1.006); }
+
+/* Tiempo jugado en el centro de control */
+.cc-stats { display: flex; gap: 1.6vh; justify-content: center; margin: 0 auto 2.6vh; max-width: 150vh; }
+.cc-stats[hidden] { display: none; }
+.cc-stats > div { display: flex; flex-direction: column; gap: .5vh; padding: 1.4vh 2.4vh; border-radius: 1.4vh; background: rgba(255,255,255,.07); min-width: 18vh; }
+.cc-stats b { font-size: 2.6vh; font-weight: 600; white-space: nowrap; }
+.cc-stats span { font-size: 1.4vh; color: var(--dim); }
+.cc-stats .cc-top { max-width: 46vh; }
+.cc-stats .cc-top b { font-size: 2vh; overflow: hidden; text-overflow: ellipsis; padding-top: .5vh; }

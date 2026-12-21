@@ -117,7 +117,9 @@ function publicGame(g) {
     logo: toMediaUrl(g.logo),
     hidden: !!ov.hidden,
     lastPlayed: st.last_played || 0,
-    playtime: st.playtime_ms || 0,
+    // incluye la partida en curso
+    playtime: (st.playtime_ms || 0) + (current && current.id === g.id && !current.ended ? Date.now() - current.startedAt : 0),
+    sessions: db.sessionCount(g.id),
     userRating: st.user_rating || 0,
     metaAppId: g.steamAppId ? null : (meta && meta.appId) || null,
     metaCover: meta ? meta.images.cover : null,
@@ -216,12 +218,12 @@ function launchGame(game) {
 
     try {
       if (game.type === 'steam') {
-        current = { id: game.id, pid: null, folder: gamectl.folderFor(game, null, config.get().folders), startedAt: Date.now() };
+        setCurrent({ id: game.id, pid: null, folder: gamectl.folderFor(game, null, config.get().folders), startedAt: Date.now() });
         shell.openExternal(`steam://rungameid/${game.steamAppId}`).then(() => done(true), (e) => done(false, e.message));
         return;
       }
       if (game.type === 'url') {
-        current = { id: game.id, pid: null, folder: null, startedAt: Date.now() };
+        setCurrent({ id: game.id, pid: null, folder: null, startedAt: Date.now() });
         if (game.url) shell.openExternal(game.url).then(() => done(true), (e) => done(false, e.message));
         else shell.openPath(game.target).then((err) => done(!err, err));
         return;
@@ -244,7 +246,7 @@ function launchGame(game) {
       }
 
       if (!target || !fs.existsSync(target) || !/\.exe$/i.test(target)) {
-        current = { id: game.id, pid: null, folder: gamectl.folderFor(game, target, config.get().folders), startedAt: Date.now() };
+        setCurrent({ id: game.id, pid: null, folder: gamectl.folderFor(game, target, config.get().folders), startedAt: Date.now() });
         shell.openPath(target || game.target).then((err) => done(!err, err));
         return;
       }
@@ -259,33 +261,81 @@ function launchGame(game) {
 
       const startedAt = Date.now();
       running = { id: game.id, child, startedAt };
-      current = { id: game.id, pid: child.pid, folder: gamectl.folderFor(game, target, config.get().folders), startedAt };
+      setCurrent({ id: game.id, pid: child.pid, folder: gamectl.folderFor(game, target, config.get().folders), startedAt });
 
       child.once('error', (e) => {
         running = null;
-        if (current && current.id === game.id) current = null;
+        if (current && current.id === game.id) { current.ended = true; current = null; clearInterval(watchTimer); }
         done(false, e.message);
         win && win.webContents.send('game-exited', { id: game.id, error: e.message, elapsed: 0 });
       });
       child.once('spawn', () => done(true));
-      child.once('exit', () => {
-        const elapsed = Date.now() - startedAt;
+      child.once('exit', async () => {
+        const now = Date.now();
+        const elapsed = now - startedAt;
         if (running && running.child === child) running = null;
+        const c = current && current.pid === child.pid ? current : null;
+        if (!c) return;
         // Si el proceso dura muy poco seguramente era un lanzador intermedio
-        // (el juego real sigue abierto), así que no volvemos al frente.
-        const shortLived = elapsed < 15000;
-        if (!shortLived) {
-          db.addPlaytime(game.id, elapsed);
-          if (current && current.pid === child.pid) current = null;
+        // (el juego real sigue abierto): se sigue vigilando la carpeta del juego.
+        if (elapsed < 15000) {
+          win && win.webContents.send('game-exited', { id: game.id, elapsed, shortLived: true });
+          return;
         }
-        if (!shortLived) bringToFront();
-        win && win.webContents.send('game-exited', { id: game.id, elapsed, shortLived });
+        // ¿queda algún proceso del juego abierto (p. ej. se reinició solo)?
+        if (c.folder && await gamectl.isRunning({ folder: c.folder })) { c.pid = null; return; }
+        endSession(c, now);
       });
       child.unref();
     } catch (e) {
       done(false, e.message);
     }
   });
+}
+
+// ---------- Tiempo de juego ----------
+// Se cuenta desde que se abre el juego hasta que deja de haber procesos suyos
+// (vale también para juegos de Steam y los que usan un lanzador intermedio).
+
+const WATCH_MS = 20000;
+let watchTimer = null;
+
+function startSession(c) {
+  c.lastAlive = c.startedAt;
+  c.seen = false;
+  clearInterval(watchTimer);
+  if (process.platform !== 'win32' || !c.folder) return;
+  watchTimer = setInterval(async () => {
+    if (current !== c || c.ended) { clearInterval(watchTimer); return; }
+    const alive = await gamectl.isRunning({ folder: c.folder, pid: c.pid });
+    if (current !== c || c.ended) return;
+    const now = Date.now();
+    if (alive) { c.seen = true; c.lastAlive = now; return; }
+    // Steam y otros tardan en abrir el juego: se espera hasta 5 minutos a verlo
+    if (!c.seen && now - c.startedAt < 5 * 60000) return;
+    if (!c.seen) { clearInterval(watchTimer); return; } // no se pudo seguir: no se inventa el tiempo
+    endSession(c, c.lastAlive + WATCH_MS / 2);
+  }, WATCH_MS);
+}
+
+/** Termina la partida: guarda el tiempo jugado y vuelve al launcher. */
+function endSession(c, endedAt, { quiet = false } = {}) {
+  if (!c || c.ended) return;
+  c.ended = true;
+  if (current === c) { current = null; clearInterval(watchTimer); }
+  const ms = db.addSession(c.id, c.startedAt, Math.max(c.startedAt, endedAt));
+  if (quiet) return;
+  bringToFront();
+  win && win.webContents.send('game-exited', { id: c.id, elapsed: ms });
+}
+
+function setCurrent(c) {
+  if (current && current !== c && !current.ended) {
+    // se abre otro juego sin cerrar el anterior: se guarda lo jugado hasta ahora
+    endSession(current, current.seen ? current.lastAlive : Date.now(), { quiet: true });
+  }
+  current = c;
+  startSession(c);
 }
 
 // ---------- Barra rápida (botón central del mando) ----------
@@ -359,8 +409,9 @@ function showOverlay() {
   if (current && (current.folder || current.pid)) {
     const c = current;
     gamectl.isRunning(c).then((alive) => {
-      if (!alive && current === c && process.platform === 'win32') {
-        current = null;
+      // (si aún no se ha visto abierto, puede que Steam lo esté arrancando)
+      if (!alive && current === c && process.platform === 'win32' && (c.seen || Date.now() - c.startedAt > 5 * 60000)) {
+        endSession(c, c.seen ? c.lastAlive : Date.now(), { quiet: true });
         overlay && overlay.webContents.send('overlay-open', overlayState());
       }
     });
@@ -392,7 +443,7 @@ function toggleOverlay() {
 async function closeCurrentGame() {
   const c = current;
   if (!c) return false;
-  current = null;
+  endSession(c, Date.now(), { quiet: true });
   await gamectl.closeGame(c);
   if (running && running.id === c.id) running = null;
   return true;
@@ -571,6 +622,12 @@ function registerIpc() {
   });
 
   ipcMain.handle('toggle-overlay', () => toggleOverlay());
+  ipcMain.handle('play-stats', () => {
+    const st = db.playStats();
+    const live = current && !current.ended ? Date.now() - current.startedAt : 0;
+    const names = new Map(games.map((g) => [g.id, publicGame(g).name]));
+    return { ...st, totalMs: st.totalMs + live, weekMs: st.weekMs + live, top: st.top.map((t) => ({ ...t, name: names.get(t.id) || t.name })) };
+  });
   ipcMain.handle('overlay-action', (_e, data) => overlayAction(data || {}));
   ipcMain.handle('overlay-state', () => overlayState());
 

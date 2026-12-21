@@ -105,12 +105,18 @@
 
   const TYPE_LABEL = { steam: 'Steam', exe: 'Ejecutable directo', lnk: 'Acceso directo', url: 'Acceso de Internet' };
 
+  const imgSize = new Map(); // url → ancho / alto
+  const imgWidth = new Map();
+
   function loadImage(url) {
     return new Promise((resolve) => {
       if (!url) return resolve(null);
       const img = new Image();
       img.decoding = 'async';
-      img.onload = () => resolve(img.naturalWidth > 1 ? url : null);
+      img.onload = () => {
+        if (img.naturalWidth > 1) { imgSize.set(url, img.naturalWidth / img.naturalHeight); imgWidth.set(url, img.naturalWidth); }
+        resolve(img.naturalWidth > 1 ? url : null);
+      };
       img.onerror = () => resolve(null);
       img.src = url;
     });
@@ -193,13 +199,28 @@
     const a = art.get(g.id) || {};
     const inner = tile.querySelector('.tile-inner');
     inner.innerHTML = '';
+    inner.style.background = '';
     if (a.cover) {
-      inner.style.background = `url("${a.cover}") center 18% / cover no-repeat`;
+      const ratio = imgSize.get(a.cover) || 1;
+      if (ratio > 0.86 && ratio < 1.16) {
+        // casi cuadrada: ocupa toda la casilla
+        inner.style.background = `url("${a.cover}") center / cover no-repeat`;
+      } else {
+        // carátula vertical u horizontal: entera, sin recortar, sobre una versión difuminada de sí misma
+        inner.appendChild(Object.assign(document.createElement('div'), { className: 'tile-fill' }));
+        inner.lastChild.style.backgroundImage = `url("${a.cover}")`;
+        const img = Object.assign(document.createElement('img'), { className: 'tile-cover', src: a.cover, alt: '' });
+        inner.appendChild(img);
+      }
     } else {
       inner.style.background = gradientFor(g, a);
       if (a.icon) {
+        const fill = Object.assign(document.createElement('div'), { className: 'tile-fill soft' });
+        fill.style.backgroundImage = `url("${a.icon}")`;
+        inner.appendChild(fill);
         const img = document.createElement('img');
-        img.className = 'tile-icon';
+        // los iconos pequeños (32-64 px) no se estiran para que no se vean pixelados
+        img.className = (imgWidth.get(a.icon) || 256) < 128 ? 'tile-icon small' : 'tile-icon';
         img.src = a.icon;
         img.alt = '';
         inner.appendChild(img);
@@ -522,6 +543,7 @@
   // ------------------------------------------------------------------
 
   function openLibrary(query = '') {
+    refreshPlayStats();
     if (!state.games.length) return;
     Sfx.play('open');
     el.library.hidden = false;
@@ -562,7 +584,7 @@
       cell.addEventListener('contextmenu', (e) => { e.preventDefault(); state.libIdx = i; paintLibSel(); openMenu(g, 'library'); });
       el.grid.appendChild(cell);
     });
-    el.libCount.textContent = `${list.length} ${list.length === 1 ? 'juego' : 'juegos'}`;
+    updateLibCount();
     paintLibSel();
   }
 
@@ -990,7 +1012,6 @@
       const h = Math.floor(min / 60);
       return h ? `${h} h ${min % 60} min` : `${min} min`;
     }
-    if (g.type === 'steam' || g.type === 'url') return 'Lo registra Steam';
     return ms > 0 ? 'Menos de 1 min' : 'Aún no has jugado';
   }
 
@@ -1121,6 +1142,7 @@
     // Tu actividad
     el.cardLast.textContent = relTime(g.lastPlayed);
     el.cardTime.textContent = fmtPlaytime(g.playtime || 0, g);
+    $('#cardSessions').textContent = g.sessions ? String(g.sessions) : '—';
     if (!state.rating) setStars($('#userStars'), g.userRating || 0);
     $('#rateHint').textContent = state.rating ? '← → para elegir · Enter para guardar' : (g.userRating ? 'Enter para cambiar tu valoración' : 'Enter para valorar');
 
@@ -1152,7 +1174,7 @@
     $('#hubFacts').innerHTML = facts.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd title="${esc(v)}">${esc(v)}</dd></div>`).join('');
   }
 
-  const SOURCE_NAMES = { steam: 'Tienda de Steam', gog: 'GOG', wikipedia: 'Wikipedia / Wikidata' };
+  const SOURCE_NAMES = { steam: 'Tienda de Steam', gog: 'GOG', wikipedia: 'Wikipedia / Wikidata', microsoft: 'Microsoft Store' };
 
   const hubItems = () => [...el.hub.querySelectorAll('[data-hub]')].filter((n) => n.offsetParent !== null);
 
@@ -1347,8 +1369,35 @@
     controlItems().forEach((b) => { b.style.animation = 'none'; void b.offsetWidth; b.style.animation = ''; });
     el.body.classList.add('cc-open');
     state.ccIdx = state.ccIdx || 0;
+    refreshPlayStats();
     Sfx.play('open');
     setZone('control');
+  }
+
+  // Tiempo total jugado (todas las partidas, incluida la que esté en curso)
+  const fmtHours = (ms) => {
+    const min = Math.round((ms || 0) / 60000);
+    const h = Math.floor(min / 60);
+    return h ? `${h.toLocaleString('es-ES')} h ${min % 60} min` : `${min} min`;
+  };
+
+  async function refreshPlayStats() {
+    if (!api.playStats) return;
+    const st = await api.playStats().catch(() => null);
+    if (!st) return;
+    $('#ccStats').hidden = false;
+    $('#statTotal').textContent = fmtHours(st.totalMs);
+    $('#statWeek').textContent = fmtHours(st.weekMs);
+    $('#statSessions').textContent = st.sessions.toLocaleString('es-ES');
+    $('#statTop').textContent = st.top.length ? `${st.top[0].name} · ${fmtHours(st.top[0].ms)}` : '—';
+    $('#statTop').title = st.top.map((t) => `${t.name}: ${fmtHours(t.ms)}`).join('\n');
+    state.totalPlayMs = st.totalMs;
+    if (state.zone === 'library') updateLibCount();
+  }
+
+  function updateLibCount() {
+    const n = state.libItems ? state.libItems.length : 0;
+    el.libCount.textContent = `${n} ${n === 1 ? 'juego' : 'juegos'}${state.totalPlayMs >= 60000 ? ` · ${fmtHours(state.totalPlayMs)} jugadas en total` : ''}`;
   }
 
   function closeControl(nextZone) {

@@ -68,8 +68,13 @@ Cada cambio que se sube a `main` se compila solo y se publica en
 - **Juegos de consola** (emuladores, accesos directos, ROMs con nombres como
   `Super Mario 64 (USA) [!]`): se limpia el nombre y la información, la nota y
   las plataformas salen de Wikipedia/Wikidata.
-- **Centro de control** (F1, tecla Inicio o botón central del mando): Inicio,
-  Biblioteca, música (pausar / siguiente), Ajustes, Minimizar y Salir.
+- **Centro de control** (F1, tecla Inicio o View/Share del mando): **tiempo
+  total jugado**, últimos 7 días, número de partidas y el juego al que más has
+  jugado; Inicio, Biblioteca, música (pausar / siguiente), Ajustes, Minimizar y Salir.
+- **Tiempo de juego real**: se cuenta desde que abres el juego hasta que se
+  cierran todos sus procesos, también en juegos de Steam y en los que pasan por
+  un lanzador intermedio. Cada partida se guarda en la base de datos; al cerrar
+  el juego el launcher vuelve solo al frente.
 - **Música del menú**: ambiente integrado (música generativa propia: pads
   suaves, bajo y campanillas con eco, nunca suena igual), **tu propia música**
   (una canción o una carpeta, en aleatorio) o nada. Se apaga con un fundido al
@@ -119,8 +124,16 @@ Para cada juego se prueban varias fuentes y se combinan:
 3. **GOG** (catálogo público): portada, fondo, icono, descripción, géneros,
    desarrollador, fecha y valoración de juegos que no están en Steam.
 
-**Imagen de fondo**: arte de Steam → fondo de GOG → una captura grande del
-juego (de Steam, GOG o Wikipedia). Si no hay ninguna, se usa la portada difuminada.
+4. **Microsoft Store** (catálogo público, sin clave): fondo en alta resolución,
+   carátula, descripción y valoración de los jugadores de muchísimos juegos de
+   consola (Xbox 360 retrocompatibles, Xbox One/Series) y de PC.
+
+**Imagen de fondo**: arte oficial de Steam (con su ruta actual) → fondo de GOG →
+fondo de Microsoft Store → una captura grande del juego. Si no hay ninguna, se
+usa la portada difuminada.
+
+**Carátulas**: se ven enteras, sin recortar. Si no son cuadradas, se colocan
+sobre una versión difuminada de sí mismas.
 
 **Iconos**: se descargan de internet: el icono oficial en alta resolución de
 Steam, el de GOG o el de Wikidata. Solo si no aparece en ningún sitio se usa

@@ -32,9 +32,12 @@ const STEAM_ICONS = 'https://cdn.cloudflare.steamstatic.com/steamcommunity/publi
 const GOG_EMBED = 'https://embed.gog.com';
 const GOG_API = 'https://api.gog.com';
 const GOG_CATALOG = 'https://catalog.gog.com/v1/catalog';
+const STEAM_API = 'https://api.steampowered.com';
+const STEAM_ASSETS = 'https://shared.akamai.steamstatic.com/store_item_assets/';
+const MS_CATALOG = 'https://displaycatalog.mp.microsoft.com/v7.0';
 const UA = 'AuroraLauncher/0.3 (game launcher; Electron)';
 const METACRITIC_QID = 'Q150248';
-const META_VERSION = 2; // súbelo para volver a buscar la información ya guardada
+const META_VERSION = 3; // súbelo para volver a buscar la información ya guardada
 const VIDEO_GAME_QIDS = new Set(['Q7889', 'Q21125433', 'Q4393107', 'Q209163', 'Q64170203', 'Q865493', 'Q16070115']);
 
 const REVIEW_LABELS = {
@@ -164,7 +167,8 @@ async function steamDetails(appId) {
     metacritic: x.metacritic && x.metacritic.score ? { score: x.metacritic.score, source: 'Steam' } : null,
     age: steamAge(x),
     screenshots: (x.screenshots || []).slice(0, 10).map((s) => ({ thumb: s.path_thumbnail, full: s.path_full })),
-    website: x.website || null
+    website: x.website || null,
+    art: { header: x.header_image || null, background: x.background_raw || x.background || null }
   };
 }
 
@@ -443,10 +447,16 @@ async function fromWiki(name) {
   if (!ent) {
     const w = await wikipediaSearch(name);
     if (!w) return null;
+    const enTitle = w.lang === 'en' ? w.title : await enTitleFor(w.lang, w.title);
+    // la Wikipedia en español no tiene carátulas: se toma la de la inglesa
+    if (!w.summary.image && enTitle) {
+      const en = await wikiSummary('en', enTitle);
+      if (en && en.image) w.summary.image = en.image;
+    }
     return {
       wikidataId: null,
       steamAppId: null,
-      enTitle: w.lang === 'en' ? w.title : await enTitleFor(w.lang, w.title),
+      enTitle,
       data: { storeName: w.title, short: shortText(w.summary.extract), about: w.summary.extract, genres: [], developers: [], publishers: [], categories: [], screenshots: [], website: w.summary.url },
       images: { cover: w.summary.image }
     };
@@ -508,6 +518,87 @@ async function fromWiki(name) {
 // ------------------------------------------------------------------
 // Icono oficial de Steam (alta resolución, sin clave)
 // ------------------------------------------------------------------
+
+/**
+ * Imágenes oficiales de Steam con su ruta real. Desde 2024 muchas llevan un hash
+ * en la ruta y la dirección antigua (steam/apps/ID/library_600x900.jpg) da error,
+ * por eso se piden a la API pública de la tienda (sin clave).
+ */
+async function steamAssets(appId) {
+  const input = { ids: [{ appid: Number(appId) }], context: { language: 'spanish', country_code: 'ES' }, data_request: { include_assets: true } };
+  const d = await getJson(`${STEAM_API}/IStoreBrowseService/GetItems/v1/?input_json=${encodeURIComponent(JSON.stringify(input))}`);
+  const item = d && d.response && d.response.store_items && d.response.store_items[0];
+  const a = item && item.assets;
+  if (!a || !a.asset_url_format) return {};
+  const url = (file) => (file ? STEAM_ASSETS + a.asset_url_format.replace('${FILENAME}', file) : null);
+  return {
+    cover: [url(a.library_capsule_2x), url(a.library_capsule)],
+    hero: [url(a.library_hero_2x), url(a.library_hero), url(a.page_background)],
+    logo: [url(a.library_logo_2x), url(a.library_logo)],
+    header: [url(a.header), url(a.main_capsule)],
+    icon: a.community_icon ? [`${STEAM_ICONS}/${appId}/${a.community_icon}.jpg`] : []
+  };
+}
+
+// ------------------------------------------------------------------
+// Microsoft Store (catálogo público, sin clave): muchísimos juegos de consola
+// (Xbox 360 retrocompatibles, Xbox One/Series y PC) con fondo en 4K, póster,
+// logo, descripción y valoración de los jugadores.
+// ------------------------------------------------------------------
+
+const msUrl = (u, w) => (u ? `${u.startsWith('//') ? 'https:' : ''}${u}${w ? `${u.includes('?') ? '&' : '?'}w=${w}` : ''}` : null);
+
+async function fromMsStore(name) {
+  const d = await getJson(`${MS_CATALOG}/productFamilies/autosuggest?market=ES&languages=es-ES,en-US&query=${encodeURIComponent(name)}&productFamilyNames=Games`);
+  const suggests = ((d && d.ResultSets) || []).flatMap((r) => r.Suggests || []);
+  const hit = suggests.find((x) => norm(x.Title) === norm(name)) || suggests.find((x) => namesMatch(x.Title, name));
+  const meta = hit && (hit.Metas || []).find((m) => m.Key === 'BigCatalogId');
+  if (!meta) return null;
+  const p = await getJson(`${MS_CATALOG}/products?bigIds=${encodeURIComponent(meta.Value)}&market=ES&languages=es-ES,en-US`);
+  const prod = p && p.Products && p.Products[0];
+  if (!prod) return null;
+  const lp = (prod.LocalizedProperties || [])[0] || {};
+  const imgs = lp.Images || [];
+  const pick = (...purposes) => {
+    for (const purpose of purposes) {
+      const list = imgs.filter((i) => i.ImagePurpose === purpose && i.Uri).sort((a, b) => (b.Width || 0) - (a.Width || 0));
+      if (list.length) return list[0];
+    }
+    return null;
+  };
+  const hero = pick('SuperHeroArt', 'TitledHeroArt', 'Hero');
+  const poster = pick('Poster');
+  const box = pick('BoxArt', 'Tile');
+  const logo = pick('Logo');
+  const shots = imgs.filter((i) => i.ImagePurpose === 'Screenshot' && i.Uri).slice(0, 8);
+  const mp = (prod.MarketProperties || [])[0] || {};
+  const usage = (mp.UsageData || []).find((u) => u.AggregateTimeSpan === 'AllTime') || (mp.UsageData || [])[0];
+  const date = mp.OriginalReleaseDate && new Date(mp.OriginalReleaseDate);
+  return {
+    msId: meta.Value,
+    data: {
+      storeName: lp.ProductTitle || hit.Title,
+      short: shortText(lp.ShortDescription || lp.ProductDescription || ''),
+      about: stripHtml(lp.ProductDescription || '', 3000),
+      developers: lp.DeveloperName ? [lp.DeveloperName] : [],
+      publishers: lp.PublisherName ? [lp.PublisherName] : [],
+      releaseDate: date && !isNaN(date) && date.getFullYear() > 1980 ? `${date.getDate()} ${MONTHS[date.getMonth()]} ${date.getFullYear()}` : null,
+      reviews: usage && usage.RatingCount > 0 ? {
+        percent: Math.round((usage.AverageRating || 0) * 20),
+        total: usage.RatingCount,
+        label: 'Microsoft Store',
+        source: 'Microsoft Store'
+      } : null,
+      screenshots: shots.map((i) => ({ thumb: msUrl(i.Uri, 640), full: msUrl(i.Uri, 1920) }))
+    },
+    images: {
+      hero: [msUrl(hero && hero.Uri, 1920), ...shots.slice(0, 2).map((i) => msUrl(i.Uri, 1920))].filter(Boolean),
+      cover: [msUrl(poster && poster.Uri, 720), msUrl(box && box.Uri, 720)].filter(Boolean),
+      logo: logo ? [msUrl(logo.Uri, 900)] : [],
+      icon: box ? [msUrl(box.Uri, 300)] : []
+    }
+  };
+}
 
 async function steamIcons(appId) {
   const urls = [];
@@ -715,23 +806,50 @@ async function getMeta(game, opts = {}) {
         if (gog) { sources.push('gog'); data = merge(data, gog.data); }
       }
       const steamArt = steamId ? `${STEAM_CDN}/${steamId}` : null;
-      const steamIconUrls = steamId ? await steamIcons(steamId).catch(() => []) : [];
+      const [steamIconUrls, sa] = steamId
+        ? await Promise.all([steamIcons(steamId).catch(() => []), steamAssets(steamId).catch(() => ({}))])
+        : [[], {}];
+      const sArt = (data && data.art) || {};
       const gi = (gog && gog.images) || {};
       const wi = (wiki && wiki.images) || {};
       const want = (kind) => !game[kind]; // si ya tienes una imagen propia, no hace falta descargarla
       const base = (kind) => path.join(artDir, `${game.id}-${kind}`);
-      const [cover, hero, logo, icon] = await Promise.all([
-        want('cover') ? download([steamArt && `${steamArt}/library_600x900.jpg`, gi.cover, wi.cover, steamArt && `${steamArt}/header.jpg`], base('cover')) : null,
-        // fondo: arte de Steam → fondo de GOG → captura grande (Steam, GOG o Wikipedia)
-        want('hero') ? download([
-          steamArt && `${steamArt}/library_hero.jpg`,
-          gi.hero,
-          ...(data.screenshots || []).slice(0, 2).map((x) => x.full),
-          ...((extras && extras.images) || []).filter((i) => i.width >= 900).slice(0, 2).map((i) => i.full)
-        ], base('hero')) : null,
-        want('logo') ? download([steamArt && `${steamArt}/logo.png`, wi.logo], base('logo')) : null,
-        download([...steamIconUrls, gi.icon, wi.icon], base('icon'))
-      ]);
+
+      // Microsoft Store: imprescindible para juegos de consola; si no hay Steam se pide ya
+      let ms = null;
+      const askMs = async () => {
+        if (ms === null) {
+          ms = (await fromMsStore(query).catch(() => null)) || false;
+          if (ms) { sources.push('microsoft'); data = merge(data, ms.data); }
+        }
+        return ms ? ms.images : {};
+      };
+      if (!steamId) await askMs();
+      const mi = () => (ms && ms.images) || {};
+
+      const shotsFull = () => (data.screenshots || []).slice(0, 2).map((x) => x.full);
+      const wikiBig = () => ((extras && extras.images) || []).filter((i) => i.width >= 640).slice(0, 2).map((i) => i.full);
+      const lists = {
+        cover: () => [...(sa.cover || []), steamArt && `${steamArt}/library_600x900.jpg`, gi.cover, ...(mi().cover || []), wi.cover, ...(sa.header || []), sArt.header],
+        // fondo: arte de Steam → fondo de GOG → fondo de Microsoft Store → capturas grandes
+        hero: () => [...(sa.hero || []), steamArt && `${steamArt}/library_hero.jpg`, gi.hero, ...(mi().hero || []), sArt.background, ...shotsFull(), ...wikiBig()],
+        logo: () => [...(sa.logo || []), steamArt && `${steamArt}/logo.png`, ...(mi().logo || []), wi.logo],
+        icon: () => [...steamIconUrls, ...(sa.icon || []), gi.icon, ...(mi().icon || []), wi.icon]
+      };
+      const get = (kind) => (kind === 'icon' || want(kind) ? download(lists[kind](), base(kind)) : null);
+      let [cover, hero, logo, icon] = await Promise.all(['cover', 'hero', 'logo', 'icon'].map(get));
+
+      // ¿Falta algo? Segunda pasada con Microsoft Store (aunque el juego esté en Steam)
+      if (ms === null && ((!cover && want('cover')) || (!hero && want('hero')) || !icon)) {
+        await askMs();
+        if (ms) {
+          if (!cover && want('cover')) cover = await download(ms.images.cover, base('cover'));
+          if (!hero && want('hero')) hero = await download(ms.images.hero, base('hero'));
+          if (!logo && want('logo')) logo = await download(ms.images.logo, base('logo'));
+          if (!icon) icon = await download(ms.images.icon, base('icon'));
+        }
+      }
+      if (data.art) delete data.art;
 
       // ninguna petición llegó a ningún servidor: no hay internet, no se guarda nada
       if (okRequests === before) return cached ? toPublic(cached) : null;

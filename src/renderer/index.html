@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'self'; img-src 'self' data: blob: aurora-file: https://*.gog-statics.com https://*.steamstatic.com https://steamcdn-a.akamaihd.net https://*.akamaihd.net https://upload.wikimedia.org https://commons.wikimedia.org; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:; media-src 'self' aurora-file: blob: data:;">
+        content="default-src 'self'; img-src 'self' data: blob: aurora-file: https://*.gog-statics.com https://*.steamstatic.com https://steamcdn-a.akamaihd.net https://*.akamaihd.net https://store-images.s-microsoft.com https://upload.wikimedia.org https://commons.wikimedia.org; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:; media-src 'self' aurora-file: blob: data:;">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Aurora Launcher</title>
   <link rel="stylesheet" href="styles.css">
@@ -75,6 +75,7 @@
           <dl class="facts">
             <dt>Última partida</dt><dd id="cardLast">—</dd>
             <dt>Tiempo jugado</dt><dd id="cardTime">—</dd>
+            <dt>Partidas</dt><dd id="cardSessions">—</dd>
             <dt>Tu valoración</dt><dd><div class="stars small" id="userStars"></div></dd>
           </dl>
           <p class="muted tiny" id="rateHint">Pulsa Enter para valorar</p>
@@ -193,6 +194,12 @@
     <div class="cc-head">
       <div class="cc-now"><span class="cc-note">♪</span><span id="ccNow">Ambiente Aurora</span></div>
       <time id="ccClock"></time>
+    </div>
+    <div class="cc-stats" id="ccStats" hidden>
+      <div><b id="statTotal">0 min</b><span>Tiempo total jugado</span></div>
+      <div><b id="statWeek">0 min</b><span>Últimos 7 días</span></div>
+      <div><b id="statSessions">0</b><span>Partidas</span></div>
+      <div class="cc-top"><b id="statTop">—</b><span>Lo que más has jugado</span></div>
     </div>
     <div class="cc-row">
       <button class="cc-btn" data-act="home"><svg viewBox="0 0 24 24"><path d="M3.5 11 12 4l8.5 7"/><path d="M6 9.5V20h12V9.5"/></svg><span>Inicio</span></button>

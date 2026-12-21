@@ -44,6 +44,14 @@ CREATE TABLE IF NOT EXISTS game_info (
   fetched_at   INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS sessions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  game_id TEXT NOT NULL,
+  started_at INTEGER NOT NULL,
+  ended_at INTEGER NOT NULL,
+  duration_ms INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sessions_game ON sessions (game_id);
 `;
 
 let db = null;
@@ -137,6 +145,31 @@ function stats(id) {
 
 function setLastPlayed(id, ts) { run('UPDATE games SET last_played = ? WHERE id = ?', [ts, id]); }
 function addPlaytime(id, ms) { run('UPDATE games SET playtime_ms = playtime_ms + ? WHERE id = ?', [Math.round(ms), id]); }
+/** Guarda una partida y suma su duración al tiempo jugado del juego. */
+function addSession(id, startedAt, endedAt) {
+  const ms = Math.max(0, Math.round(endedAt - startedAt));
+  if (ms < 60000) return 0; // menos de un minuto no cuenta como partida
+  run('INSERT INTO sessions (game_id, started_at, ended_at, duration_ms) VALUES (?, ?, ?, ?)', [id, startedAt, endedAt, ms]);
+  run('UPDATE games SET playtime_ms = playtime_ms + ? WHERE id = ?', [ms, id]);
+  return ms;
+}
+
+function sessionCount(id) {
+  return one('SELECT COUNT(*) AS n FROM sessions WHERE game_id = ?', [id]).n;
+}
+
+/** Resumen global: tiempo total, últimos 7 días, partidas y los más jugados. */
+function playStats() {
+  const week = Date.now() - 7 * 86400000;
+  return {
+    totalMs: one('SELECT COALESCE(SUM(playtime_ms), 0) AS n FROM games').n,
+    weekMs: one('SELECT COALESCE(SUM(duration_ms), 0) AS n FROM sessions WHERE ended_at >= ?', [week]).n,
+    sessions: one('SELECT COUNT(*) AS n FROM sessions').n,
+    played: one('SELECT COUNT(*) AS n FROM games WHERE playtime_ms > 0').n,
+    top: all('SELECT id, name, playtime_ms AS ms FROM games WHERE playtime_ms > 0 ORDER BY playtime_ms DESC LIMIT 3')
+  };
+}
+
 function setUserRating(id, r) { run('UPDATE games SET user_rating = ? WHERE id = ?', [r, id]); }
 
 // ---------------- Información de juegos ----------------
@@ -173,6 +206,6 @@ function counts() {
 
 module.exports = {
   open, flush, all, one, run, getMeta, setMeta,
-  upsertGames, stats, setLastPlayed, addPlaytime, setUserRating,
+  upsertGames, stats, setLastPlayed, addPlaytime, setUserRating, addSession, sessionCount, playStats,
   getInfo, saveInfo, deleteInfo, counts
 };
