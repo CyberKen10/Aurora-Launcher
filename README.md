@@ -58,7 +58,9 @@ Cada cambio que se sube a `main` se compila solo y se publica en
   abajo y difumina el inicio.
 - **Información de cada juego** (baja desde *Jugar* y la página sube, como el
   panel de juego de la consola): descripción, géneros, fecha de lanzamiento,
-  desarrollador y editor, **clasificación por edad (PEGI/ESRB)**,
+  desarrollador y editor, **clasificación por edad** (PEGI, ESRB, USK, CERO,
+  Australia o IARC, de Steam, Wikidata o Microsoft Store, con su explicación:
+  p. ej. *ESRB T · Adolescentes: a partir de 13 años*),
   **valoración de los jugadores** en estrellas con el número de reseñas,
   **Metascore**, **capturas** (se abren a pantalla completa), tiempo jugado,
   última partida y **tu propia valoración** de 0 a 5 estrellas.
@@ -144,7 +146,9 @@ fondo de Microsoft Store → una captura grande del juego. Si no hay ninguna, se
 usa la portada difuminada.
 
 **Carátulas**: se ven enteras, sin recortar. Si no son cuadradas, se colocan
-sobre una versión difuminada de sí mismas.
+sobre una versión difuminada de sí mismas. En la pantalla de inicio, la portada del
+juego se muestra además en grande a la derecha, en todos los juegos que la
+tengan (con su imagen de fondo detrás o, si no tiene, su portada difuminada).
 
 **Iconos**: se descargan de internet: el icono oficial en alta resolución de
 Steam, el de GOG o el de Wikidata. Solo si no aparece en ningún sitio se usa
@@ -285,8 +289,13 @@ src/
 - Dentro de un juego el mando se lee con XInput: mandos de Xbox y compatibles.
   Los de PlayStation funcionan ahí si usas Steam Input o DS4Windows; en el
   launcher funcionan siempre.
-- *Cerrar juego* cierra los procesos cuya ruta está dentro de la carpeta del
-  juego (primero le pide que se cierre y, si no responde, lo fuerza). Nunca toca
-  carpetas generales como la raíz del disco, Windows o la de la biblioteca.
+- *Cerrar juego* (y *cambiar de juego* desde la barra) cierra los procesos del
+  juego: los que están dentro de su carpeta y, por nombre, sus ejecutables (así
+  también se cierran los juegos de Steam o los que van como administrador).
+  Primero le pide que se cierre, a los 3 s lo fuerza y, si Windows no deja
+  cerrarlo porque va como administrador, lo cierra con permisos de
+  administrador (Windows pide confirmación). Nunca toca carpetas generales
+  como la raíz del disco, Windows o la de la biblioteca, ni programas que se
+  llamen igual pero estén en otra carpeta.
 - Es un proyecto independiente, sin relación con ningún fabricante de consolas.
   No incluye logos, sonidos ni recursos de terceros.

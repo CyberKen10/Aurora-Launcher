@@ -871,6 +871,8 @@ body.empty #hub { display: none; }
 .meta-line .sep { opacity: .45; }
 .meta-line .age-badge { width: 3.2vh; height: 3.2vh; font-size: 1.5vh; border-radius: .6vh; }
 .meta-line .age-badge small { display: none; }
+.meta-line .age-badge.l b { font-size: .8em; }
+.meta-line .age-badge.xl b { font-size: .6em; }
 
 #hub {
   position: absolute;
@@ -888,6 +890,8 @@ body.empty #hub { display: none; }
 body:not(.hub-open) #hub { overflow: hidden; }
 
 .hub-row { display: grid; grid-template-columns: 1.6fr 1fr 1fr .85fr; gap: 1.8vh; }
+.hub-row > .hcard { min-width: 0; }
+.hc-age { overflow: hidden; }
 
 .hcard {
   position: relative;
@@ -1006,12 +1010,20 @@ body.hub-open .hub-section { animation: hubIn .7s .18s var(--ease) both; }
   background: #4a4f5c;
   box-shadow: inset 0 0 0 .25vh rgba(255,255,255,.25);
 }
-.age-badge small { font-size: 1.2vh; font-weight: 700; letter-spacing: .08em; margin-bottom: .5vh; opacity: .9; }
+.age-badge { overflow: hidden; text-align: center; }
+.age-badge small { font-size: 1.2vh; font-weight: 700; letter-spacing: .08em; margin-bottom: .5vh; opacity: .9; max-width: 92%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.age-badge b { font-weight: 800; white-space: nowrap; max-width: 94%; }
+.age-badge.l b { font-size: .78em; }
+.age-badge.xl b { font-size: .58em; letter-spacing: -.02em; }
 .age-badge.g { background: #3d9a45; }
 .age-badge.o { background: #e7962a; }
 .age-badge.r { background: #d0352f; }
 .age-badge.none { background: rgba(255,255,255,.1); color: var(--dim); }
-#hubAgeDesc { margin: 0; font-size: 1.55vh; }
+.age-wrap > p { min-width: 0; }
+#hubAgeDesc {
+  margin: 0; font-size: 1.55vh; line-height: 1.35;
+  overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
+}
 
 .hub-section h3 { margin: 4.2vh 0 1.8vh; font-size: 2.1vh; font-weight: 500; }
 .hub-shots { display: flex; gap: 1.8vh; overflow-x: auto; padding: 1vh; margin: -1vh; scroll-behavior: smooth; }

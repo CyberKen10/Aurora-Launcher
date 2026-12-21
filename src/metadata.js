@@ -37,14 +37,74 @@ const STEAM_ASSETS = 'https://shared.akamai.steamstatic.com/store_item_assets/';
 const MS_CATALOG = 'https://displaycatalog.mp.microsoft.com/v7.0';
 const UA = 'AuroraLauncher/0.3 (game launcher; Electron)';
 const METACRITIC_QID = 'Q150248';
-const META_VERSION = 3; // súbelo para volver a buscar la información ya guardada
+const META_VERSION = 4; // súbelo para volver a buscar la información ya guardada
 const VIDEO_GAME_QIDS = new Set(['Q7889', 'Q21125433', 'Q4393107', 'Q209163', 'Q64170203', 'Q865493', 'Q16070115']);
 
 const REVIEW_LABELS = {
   9: 'Extremadamente positivas', 8: 'Muy positivas', 7: 'Positivas', 6: 'Mayormente positivas',
   5: 'Variadas', 4: 'Mayormente negativas', 3: 'Negativas', 2: 'Muy negativas', 1: 'Extremadamente negativas'
 };
-const ESRB = { 'early childhood': 'EC', everyone: 'E', 'everyone 10+': 'E10+', teen: 'T', mature: 'M', 'mature 17+': 'M', 'adults only': 'AO' };
+const ESRB = {
+  'early childhood': 'EC', 'primera infancia': 'EC', 'infancia temprana': 'EC', 'ninos pequenos': 'EC',
+  everyone: 'E', todos: 'E', 'para todos': 'E', 'everyone 10': 'E10+', 'todos 10': 'E10+', 'para todos 10': 'E10+',
+  teen: 'T', adolescentes: 'T', adolescente: 'T', 'mature 17': 'M', mature: 'M', maduro: 'M', 'maduro 17': 'M', 'mayores de 17': 'M',
+  'adults only': 'AO', 'adults only 18': 'AO', 'solo adultos': 'AO', 'adultos unicamente': 'AO', 'solo para adultos': 'AO',
+  'rating pending': 'RP', pendiente: 'RP', 'clasificacion pendiente': 'RP'
+};
+const ESRB_CODES = new Set(['EC', 'E', 'E10+', 'T', 'M', 'AO', 'RP']);
+const AGE_DESCRIPTORS = {
+  violence: 'Violencia', 'extreme violence': 'Violencia extrema', 'mild violence': 'Violencia leve', 'bad language': 'Lenguaje soez',
+  fear: 'Miedo', horror: 'Terror', sex: 'Sexo', drugs: 'Drogas', gambling: 'Apuestas', discrimination: 'Discriminación',
+  'in game purchases': 'Compras dentro del juego', 'in game purchases includes random items': 'Compras con elementos aleatorios', 'users interact': 'Interacción entre usuarios', blood: 'Sangre',
+  'blood and gore': 'Sangre y vísceras', 'strong language': 'Lenguaje fuerte', 'mild language': 'Lenguaje leve', 'intense violence': 'Violencia intensa'
+};
+
+/**
+ * Convierte cualquier clasificación (PEGI 16, "ESRB Adolescentes", "Teen", "USK ab 12",
+ * "CERO D", "MA15+", "IARC 12"…) en { system, rating: código corto, descriptors }.
+ * Devuelve null si no se entiende, para que nunca salga un texto largo en el sello.
+ */
+function normAge(system, raw, descriptors = '') {
+  if (raw == null) return null;
+  let sys = String(system || '').toUpperCase().replace(/[^A-Z]/g, '');
+  let txt = String(raw).trim();
+  const m = txt.match(/^(PEGI|ESRB|USK|CERO|IARC|ACB|OFLC|CLASSIND|DJCTQ|GRAC|GSRR)\b[\s:_-]*(.*)$/i);
+  if (m) { sys = m[1].toUpperCase(); txt = m[2]; }
+  const plain = txt.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9+ ]/g, ' ').replace(/\s+/g, ' ').trim();
+  const desc = stripHtml(Array.isArray(descriptors) ? descriptors.join(', ') : descriptors || '', 300);
+  const out = (s, r) => ({ system: s, rating: r, descriptors: desc });
+  if (!plain) return null;
+  if (sys === 'ESRB' || !/\d/.test(plain)) {
+    const code = plain.toUpperCase().replace(/\s+/g, '');
+    if (ESRB_CODES.has(code)) return out('ESRB', code);
+    if (code === 'E10') return out('ESRB', 'E10+');
+    const key = plain.replace(/\+/g, '').trim();
+    if (ESRB[key]) return out('ESRB', ESRB[key]);
+    if (sys === 'ESRB') {
+      if (/10/.test(plain)) return out('ESRB', 'E10+');
+      if (/17/.test(plain)) return out('ESRB', 'M');
+      if (/18|adult/.test(plain)) return out('ESRB', 'AO');
+    }
+  }
+  if (sys === 'CERO') {
+    const c = plain.toUpperCase().match(/\b([ABCDZ])\b/);
+    if (c) return out('CERO', c[1]);
+  }
+  if (sys === 'ACB' || sys === 'OFLC' || /^(g|pg|m|ma ?15\+?|r ?18\+?|x ?18\+?)$/.test(plain)) {
+    const a = plain.toUpperCase().replace(/\s+/g, '');
+    const map = { G: 'G', PG: 'PG', M: 'M', MA15: 'MA15+', 'MA15+': 'MA15+', R18: 'R18+', 'R18+': 'R18+', X18: 'X18+', 'X18+': 'X18+' };
+    if (map[a]) return out('ACB', map[a]);
+  }
+  const n = plain.match(/\b(\d{1,2})\b/);
+  if (n && Number(n[1]) <= 21) return out(sys || 'Edad', n[1]);
+  return null;
+}
+
+/** "PEGI:Violence" / "ESRB:BloodAndGore" → "Violencia" / "Sangre y vísceras" */
+function ageDescriptor(d) {
+  const t = String(d || '').replace(/^[A-Z]+:/i, '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').trim();
+  return AGE_DESCRIPTORS[t.toLowerCase().replace(/-/g, ' ')] || t;
+}
 const MONTHS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sept', 'oct', 'nov', 'dic'];
 
 let fetchImpl = null;
@@ -165,10 +225,16 @@ async function steamSearch(name) {
 }
 
 function steamAge(x) {
-  const r = x.ratings || {};
-  const pegi = r.pegi || r.PEGI;
-  if (pegi && pegi.rating) return { system: 'PEGI', rating: String(pegi.rating).replace(/\D/g, '') || String(pegi.rating), descriptors: stripHtml(pegi.descriptors || '', 300) };
-  if (r.esrb && r.esrb.rating) return { system: 'ESRB', rating: String(r.esrb.rating).toUpperCase(), descriptors: stripHtml(r.esrb.descriptors || '', 300) };
+  const r = {};
+  for (const [k, v] of Object.entries(x.ratings || {})) r[k.toLowerCase()] = v;
+  // PEGI primero (Europa), luego ESRB, USK y el resto de sistemas que tenga la ficha
+  const order = ['pegi', 'esrb', 'usk', 'oflc', 'cero', 'dejus', 'kgrb', 'csrr', ...Object.keys(r)];
+  for (const k of order) {
+    const v = r[k];
+    if (!v || !v.rating || k === 'steam_germany') continue;
+    const a = normAge(k === 'oflc' ? 'ACB' : k, v.rating, v.descriptors);
+    if (a) return a;
+  }
   const age = Number(x.required_age);
   return age > 0 ? { system: 'Edad', rating: String(age), descriptors: '' } : null;
 }
@@ -486,17 +552,15 @@ async function fromWiki(name) {
     };
   }
 
-  const ids = ['P136', 'P178', 'P123', 'P908', 'P852', 'P400'].flatMap((p) => claimIds(ent, p));
+  const ids = ['P136', 'P178', 'P123', 'P908', 'P852', 'P914', 'P853', 'P400'].flatMap((p) => claimIds(ent, p));
   const labels = await wikidataLabels(ids);
   const names = (p) => claimIds(ent, p).map((id) => labels[id]).filter(Boolean);
 
+  // PEGI (P908), ESRB (P852), USK (P914), CERO (P853); las etiquetas pueden venir en español ("Adolescentes")
   let age = null;
-  const pegi = names('P908')[0];
-  const esrb = names('P852')[0];
-  if (pegi) age = { system: 'PEGI', rating: (pegi.match(/\d+/) || [pegi])[0], descriptors: '' };
-  else if (esrb) {
-    const key = esrb.replace(/^ESRB\s*/i, '').toLowerCase().trim();
-    age = { system: 'ESRB', rating: ESRB[key] || esrb.replace(/^ESRB\s*/i, ''), descriptors: '' };
+  for (const [prop, sys] of [['P908', 'PEGI'], ['P852', 'ESRB'], ['P914', 'USK'], ['P853', 'CERO']]) {
+    for (const n of names(prop)) { age = normAge(sys, n); if (age) break; }
+    if (age) break;
   }
 
   const site = (ent.sitelinks && (ent.sitelinks.eswiki || ent.sitelinks.enwiki)) || null;
@@ -598,6 +662,16 @@ async function fromMsStore(name) {
   const mp = (prod.MarketProperties || [])[0] || {};
   const usage = (mp.UsageData || []).find((u) => u.AggregateTimeSpan === 'AllTime') || (mp.UsageData || [])[0];
   const date = mp.OriginalReleaseDate && new Date(mp.OriginalReleaseDate);
+  // ContentRatings: [{ RatingSystem: 'PEGI', RatingId: 'PEGI:16', RatingDescriptors: ['PEGI:Violence'] }, …]
+  const cr = mp.ContentRatings || [];
+  let age = null;
+  for (const sys of ['PEGI', 'ESRB', 'USK', 'IARC', 'CERO']) {
+    const r = cr.find((c) => String(c.RatingSystem || '').toUpperCase().startsWith(sys));
+    if (r && r.RatingId) {
+      age = normAge(sys, String(r.RatingId).replace(/^[^:]*:/, ''), (r.RatingDescriptors || []).map(ageDescriptor).join(', '));
+      if (age) break;
+    }
+  }
   return {
     msId: meta.Value,
     data: {
@@ -606,6 +680,7 @@ async function fromMsStore(name) {
       about: stripHtml(lp.ProductDescription || '', 3000),
       developers: lp.DeveloperName ? [lp.DeveloperName] : [],
       publishers: lp.PublisherName ? [lp.PublisherName] : [],
+      age,
       releaseDate: date && !isNaN(date) && date.getFullYear() > 1980 ? `${date.getDate()} ${MONTHS[date.getMonth()]} ${date.getFullYear()}` : null,
       reviews: usage && usage.RatingCount > 0 ? {
         percent: Math.round((usage.AverageRating || 0) * 20),
@@ -759,8 +834,11 @@ function toPublic(row) {
   if (!row || row.status !== 'found') return null;
   const d = row.data || {};
   const arr = (x) => (Array.isArray(x) ? x : []);
+  // clasificaciones guardadas con versiones anteriores ("Adolescentes", "Teen"…) → código corto
+  const age = d.age ? (normAge(d.age.system, d.age.rating, d.age.descriptors) || (String(d.age.rating).length <= 5 ? d.age : null)) : null;
   return {
     ...d,
+    age,
     genres: arr(d.genres), categories: arr(d.categories), developers: arr(d.developers), publishers: arr(d.publishers),
     platforms: arr(d.platforms), screenshots: arr(d.screenshots), critics: arr(d.critics),
     appId: row.steam_app_id || (row.data && row.data.appId) || null,
@@ -884,6 +962,8 @@ async function getMeta(game, opts = {}) {
           if (!icon) icon = await download(ms.images.icon, base('icon'), tried.icon);
         }
       }
+      // sin clasificación por edad: Microsoft Store la tiene casi siempre (PEGI/ESRB/IARC)
+      if (!data.age) await askMs();
       if (data.art) delete data.art;
 
       log(`"${game.name}" (búsqueda: "${query}") → fuentes: ${sources.join(', ') || 'ninguna'}${steamId ? ` · Steam ${steamId}` : ''}${wiki && wiki.enTitle ? ` · Wikipedia "${wiki.enTitle}"` : ''}${ms ? ` · Microsoft Store ${ms.msId}` : ''}`);
@@ -930,4 +1010,4 @@ function cached(id) {
   return toPublic(db.getInfo(id));
 }
 
-module.exports = { init, logFile, getMeta, cached, stripHtml, norm, namesMatch, fromWiki, wdMetacritic, parseReviews, cleanName, wikiExtras };
+module.exports = { init, logFile, getMeta, cached, stripHtml, norm, namesMatch, fromWiki, wdMetacritic, parseReviews, cleanName, wikiExtras, normAge };

@@ -340,7 +340,7 @@ function launchGame(original) {
           return;
         }
         // ¿queda algún proceso del juego abierto (p. ej. se reinició solo)?
-        if ((c.folder || c.exe) && await gamectl.isRunning({ folder: c.folder, exe: c.exe })) { c.pid = null; return; }
+        if (await gamectl.isRunning({ ...c, pid: null })) { c.pid = null; return; }
         endSession(c, now);
       });
       child.unref();
@@ -356,15 +356,16 @@ function launchGame(original) {
 
 const WATCH_MS = 20000;
 let watchTimer = null;
+let lastLaunch = null; // último juego abierto desde Aurora (para poder cerrarlo al cambiar de juego)
 
 function startSession(c) {
   c.lastAlive = c.startedAt;
   c.seen = false;
   clearInterval(watchTimer);
-  if (process.platform !== 'win32' || (!c.folder && !c.exe)) return;
+  if (process.platform !== 'win32' || (!c.folder && !c.exe && !c.pid)) return;
   watchTimer = setInterval(async () => {
     if (current !== c || c.ended) { clearInterval(watchTimer); return; }
-    const alive = await gamectl.isRunning({ folder: c.folder, pid: c.pid, exe: c.exe });
+    const alive = await gamectl.isRunning(c);
     if (current !== c || c.ended) return;
     const now = Date.now();
     if (alive) { c.seen = true; c.lastAlive = now; return; }
@@ -392,6 +393,15 @@ function setCurrent(c) {
     endSession(current, current.seen ? current.lastAlive : Date.now(), { quiet: true });
   }
   current = c;
+  lastLaunch = c;
+  c.names = [];
+  // los ejecutables de su carpeta: así se encuentra (y se puede cerrar) el juego
+  // aunque lo abra Steam o un lanzador, o se ejecute como administrador
+  if (c.folder) {
+    listExes(c.folder).then((list) => {
+      c.names = list.filter((x) => x.score > -60).slice(0, 20).map((x) => x.name);
+    }).catch(() => {});
+  }
   startSession(c);
 }
 
@@ -439,7 +449,7 @@ function overlayState() {
     .sort((a, b) => b.lastPlayed - a.lastPlayed)
     .slice(0, 8);
   return {
-    current: cur ? { ...publicGame(cur), startedAt: current.startedAt, canClose: !!(current.folder || current.pid) } : null,
+    current: cur ? { ...publicGame(cur), startedAt: current.startedAt, canClose: !!(current.folder || current.pid || current.exe) } : null,
     recent,
     nativePad: xinput.isAvailable(),
     inGame: !overlayFromLauncher
@@ -472,8 +482,22 @@ function showOverlay() {
   xinput.setNavigation(true);
   win && win.webContents.send('overlay-visible', true);
 
+  // el último juego se dejó de seguir pero puede seguir abierto: si es así vuelve a ser el actual
+  if (!current && lastLaunch && lastLaunch.ended && process.platform === 'win32') {
+    const c = lastLaunch;
+    gamectl.isRunning(c).then((alive) => {
+      if (!alive || current || lastLaunch !== c) return;
+      c.ended = false;
+      c.startedAt = Date.now(); // lo anterior ya está guardado
+      current = c;
+      startSession(c);
+      c.seen = true;
+      overlay && overlay.isVisible() && overlay.webContents.send('overlay-open', overlayState());
+    });
+  }
+
   // comprobar si el juego sigue abierto (puede haberse cerrado por su cuenta)
-  if (current && (current.folder || current.pid)) {
+  if (current && (current.folder || current.pid || current.exe)) {
     const c = current;
     gamectl.isRunning(c).then((alive) => {
       // (si aún no se ha visto abierto, puede que Steam lo esté arrancando)
@@ -507,13 +531,18 @@ function toggleOverlay() {
   else showOverlay();
 }
 
+/**
+ * Cierra el juego abierto. Si la partida ya se dio por terminada (p. ej. no se pudo
+ * seguir el proceso) se usa el último juego abierto desde Aurora, por si sigue ahí.
+ */
 async function closeCurrentGame() {
-  const c = current;
+  const c = current || lastLaunch;
   if (!c) return false;
-  endSession(c, Date.now(), { quiet: true });
-  await gamectl.closeGame(c);
+  if (!c.ended) endSession(c, Date.now(), { quiet: true });
+  const res = await gamectl.closeGame(c);
+  if (res !== 'left' && lastLaunch === c) lastLaunch = null;
   if (running && running.id === c.id) running = null;
-  return true;
+  return res !== 'left';
 }
 
 async function overlayAction({ act, id }) {
@@ -529,8 +558,9 @@ async function overlayAction({ act, id }) {
     win && win.webContents.send('game-exited', { id: null, closed: true });
   } else if (act === 'launch' && id) {
     hideOverlay();
-    if (current && current.id === id) return;
-    if (current) await closeCurrentGame();
+    if (current && current.id === id && !current.ended) return;
+    // primero se cierra el juego anterior (aunque ya no se estuviera siguiendo)
+    if (current || lastLaunch) await closeCurrentGame();
     bringToFront();
     win && win.webContents.send('launch-request', id);
   }
@@ -710,7 +740,7 @@ function registerIpc() {
     for (;;) {
       if (current !== c || c.ended || waitCancel.has(id)) { waitCancel.delete(id); return { state: 'cancelled' }; }
       if (gameInFront()) return { state: 'window' };
-      const st = await gamectl.windowState({ folder: c.folder, pid: c.pid, exe: c.exe });
+      const st = await gamectl.windowState(c);
       const t = Date.now() - started;
       if (st === 'window' || gameInFront()) return { state: 'window' };
       // abierto pero sin ventana que se pueda ver desde aquí: no se espera eternamente

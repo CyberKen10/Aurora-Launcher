@@ -116,7 +116,7 @@
       const i = Number(id.replace('demo', ''));
       if (i === 10) return null; // un juego sin información, para ver ese caso
       const g = games[i];
-      const ages = [['PEGI', '7'], ['PEGI', '12'], ['PEGI', '16'], ['PEGI', '18'], ['PEGI', '3']];
+      const ages = [['PEGI', '7'], ['PEGI', '12'], ['ESRB', 'T'], ['PEGI', '18'], ['ACB', 'MA15+'], ['PEGI', '16']];
       const [system, rating] = ages[i % ages.length];
       const genres = [['Acción', 'Aventura'], ['Rol', 'Mundo abierto'], ['Carreras', 'Arcade'], ['Plataformas', 'Indie'], ['Estrategia', 'Simulación']][i % 5];
       const pct = 62 + ((i * 7) % 36);

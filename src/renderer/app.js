@@ -330,11 +330,13 @@
     cur.style.setProperty('--dx', `${dir * 3}%`);
     if (cur.classList.contains('show')) { cur.classList.remove('show'); cur.classList.add('leave'); }
 
-    // carátula nítida a la derecha cuando el fondo es la carátula difuminada
+    // carátula nítida a la derecha en todos los juegos que tengan portada,
+    // tanto si el fondo es su imagen de fondo como si es la portada difuminada
     const poster = $('#bgPoster');
-    const posterUrl = mode === 'blur' ? ((String(css).match(/^url\("(.*)"\)$/) || [])[1] || null) : null;
+    const gid = /^(hero|cover):/.test(key) ? key.slice(key.indexOf(':') + 1) : null;
+    const posterUrl = gid ? ((art.get(gid) || {}).cover || null) : null;
     poster.classList.remove('show');
-    if (mode === 'blur' && posterUrl) {
+    if (posterUrl) {
       poster.style.setProperty('--px', `${dir * 3}vw`);
       setTimeout(() => {
         if (bgKey !== key) return;
@@ -1113,15 +1115,41 @@
     return m ? m[0] : null;
   }
 
+  // edad mínima aproximada de cada código (para el color y el texto)
+  const AGE_CODES = {
+    EC: 3, E: 3, 'E10+': 10, T: 13, M: 17, AO: 18, RP: null,
+    A: 3, B: 12, C: 15, D: 17, Z: 18, // CERO
+    G: 3, PG: 8, 'MA15+': 15, 'R18+': 18, 'X18+': 18 // Australia
+  };
+  const AGE_TEXT = {
+    'ESRB:EC': 'Primera infancia', 'ESRB:E': 'Para todos los públicos', 'ESRB:E10+': 'Para mayores de 10 años',
+    'ESRB:T': 'Adolescentes: a partir de 13 años', 'ESRB:M': 'Adultos: a partir de 17 años', 'ESRB:AO': 'Solo adultos (18+)',
+    'ESRB:RP': 'Clasificación pendiente', 'ACB:G': 'Para todos los públicos', 'ACB:PG': 'Se recomienda supervisión de un adulto',
+    'ACB:M': 'Recomendado para mayores de 15 años', 'ACB:MA15+': 'A partir de 15 años', 'ACB:R18+': 'Solo adultos (18+)',
+    'CERO:A': 'Para todos los públicos', 'CERO:B': 'A partir de 12 años', 'CERO:C': 'A partir de 15 años',
+    'CERO:D': 'A partir de 17 años', 'CERO:Z': 'Solo adultos (18+)'
+  };
+  function ageYears(age) {
+    const n = Number(age.rating);
+    if (!Number.isNaN(n)) return n;
+    const sys = String(age.system || '').toUpperCase();
+    if (sys === 'ACB' && age.rating === 'M') return 15;
+    return AGE_CODES[String(age.rating).toUpperCase()] ?? null;
+  }
+  function ageText(age) {
+    if (!age) return 'Sin clasificación';
+    const base = AGE_TEXT[`${String(age.system).toUpperCase()}:${String(age.rating).toUpperCase()}`]
+      || (/^\d+$/.test(age.rating) ? `Recomendado a partir de ${age.rating} años` : `Clasificación ${age.system} ${age.rating}`);
+    return age.descriptors ? `${base} · ${age.descriptors}` : base;
+  }
+
   function ageBadge(age, extraClass = '') {
     if (!age) return `<div class="age-badge none ${extraClass}">?</div>`;
-    const n = Number(age.rating);
-    let cls = '';
-    if (!Number.isNaN(n)) cls = n >= 18 ? 'r' : n >= 12 ? 'o' : 'g';
-    else if (/^(M|AO)$/i.test(age.rating)) cls = 'r';
-    else if (/^T$/i.test(age.rating)) cls = 'o';
-    else cls = 'g';
-    return `<div class="age-badge ${cls} ${extraClass}"><small>${esc(age.system)}</small>${esc(age.rating)}</div>`;
+    const y = ageYears(age);
+    const cls = y == null ? 'g' : y >= 17 ? 'r' : y >= 12 ? 'o' : 'g';
+    const r = String(age.rating);
+    const len = r.length >= 4 ? 'xl' : r.length === 3 ? 'l' : '';
+    return `<div class="age-badge ${cls} ${len} ${extraClass}" title="${esc(ageText(age))}"><small>${esc(age.system)}</small><b>${esc(r)}</b></div>`;
   }
 
   function setStars(node, value5) {
@@ -1257,7 +1285,7 @@
     // Edad
     const age = m && m.age;
     $('#hubAge').outerHTML = ageBadge(age).replace('class="age-badge', 'id="hubAge" class="age-badge');
-    $('#hubAgeDesc').textContent = age ? (age.descriptors || `Recomendado a partir de ${age.rating}${/\d/.test(age.rating) ? ' años' : ''}`) : 'Sin clasificación';
+    $('#hubAgeDesc').textContent = ageText(age);
 
     // Capturas
     const shots = (m && m.screenshots) || [];

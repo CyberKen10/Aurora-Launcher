@@ -46,26 +46,45 @@ function ps(script, timeout = 15000) {
 
 const quote = (s) => `'${String(s).replace(/'/g, "''")}'`;
 
-function selector(folder, pid, name) {
+// nombres de programas que no son del juego aunque vengan en su carpeta (motores,
+// navegadores, instaladores…): nunca se usan para buscar ni cerrar procesos
+const GENERIC = /^(java|javaw|python\d*|pythonw|node|electron|dotnet|cmd|conhost|powershell|pwsh|explorer|rundll32|svchost|steam|steamwebhelper|steamservice|epicgameslauncher|epicwebhelper|galaxyclient|eadesktop|origin|ubisoftconnect|upc|battle\.net|chrome|msedge|msedgewebview2|firefox|crashpad_handler|unitycrashhandler(32|64)?|crashreportclient|crashsender|cefsharp\..*|qtwebengineprocess|ffmpeg|7z|7za|unins\d+|uninstall|vc_?redist.*|dxsetup|dxwebsetup|ue4prereqsetup.*|ueprereqsetup.*|easyanticheat.*|beservice.*|battleye.*|vcredist.*|oalinst|physx.*|dotnetfx.*|directx.*|setup|install(er)?|launcher|start|play|game|run|update(r)?|patcher|config|settings|helper|reporter)$/i;
+
+function exeName(exe) {
+  const name = exe ? path.basename(String(exe)).replace(/\.(exe|lnk)$/i, '') : '';
+  return name.length >= 3 && !GENERIC.test(name) ? name : null;
+}
+
+function allNames({ exe, names } = {}) {
+  return [...new Set([exeName(exe), ...(names || []).map(exeName)].filter(Boolean).map((n) => n.toLowerCase()))];
+}
+
+/**
+ * Procesos del juego: los que tienen su ejecutable dentro de la carpeta del juego,
+ * el proceso que abrimos y, por nombre, los ejecutables del juego. El nombre sirve
+ * aunque Windows no deje leer la ruta (juegos abiertos como administrador), pero
+ * si sabemos la carpeta solo se acepta cuando la ruta no se puede leer o está dentro
+ * de ella: así nunca se toca otro programa que se llame igual.
+ */
+function selector({ folder, pid, exe, names } = {}) {
   const parts = [];
-  // por nombre del ejecutable: sirve aunque Windows no deje leer la ruta
-  // (juegos abiertos como administrador o con antitrampas)
-  if (name) parts.push(`($_.ProcessName -eq ${quote(name)})`);
-  if (folder) parts.push(`($_.Path -and $_.Path.StartsWith(${quote(folder + path.sep)}, [StringComparison]::OrdinalIgnoreCase))`);
+  const nm = allNames({ exe, names });
+  const inFolder = folder ? `($_.Path -and $_.Path.StartsWith(${quote(folder + path.sep)}, [StringComparison]::OrdinalIgnoreCase))` : null;
+  if (nm.length) {
+    const byName = `(@(${nm.map(quote).join(',')}) -contains $_.ProcessName)`;
+    parts.push(inFolder ? `(${byName} -and (-not $_.Path -or ${inFolder}))` : byName);
+  }
+  if (inFolder) parts.push(inFolder);
   if (pid) parts.push(`($_.Id -eq ${Number(pid)})`);
   return `Get-Process | Where-Object { $_.Id -ne ${process.pid} -and (${parts.join(' -or ') || '$false'}) }`;
 }
 
-/** ¿Hay algún proceso del juego abierto? */
-function exeName(exe) {
-  const name = exe ? path.basename(exe).replace(/\.(exe|lnk)$/i, '') : '';
-  return name.length >= 3 && !/^(launcher|start|play|game|setup|run)$/i.test(name) ? name : null;
-}
+const canWatch = (g) => !!(g && (g.folder || g.pid || allNames(g).length));
 
-async function isRunning({ folder, pid, exe }) {
-  const name = exeName(exe);
-  if (process.platform !== 'win32' || (!folder && !pid && !name)) return false;
-  const out = await ps(`@(${selector(folder, pid, name)}).Count`);
+/** ¿Hay algún proceso del juego abierto? */
+async function isRunning(g) {
+  if (process.platform !== 'win32' || !canWatch(g)) return false;
+  const out = await ps(`@(${selector(g)}).Count`);
   return Number(out.trim()) > 0;
 }
 
@@ -73,29 +92,44 @@ async function isRunning({ folder, pid, exe }) {
  * Estado del juego mientras carga: 'window' si ya tiene ventana visible,
  * 'running' si está abierto pero aún sin ventana, 'none' si no hay nada.
  */
-async function windowState({ folder, pid, exe }) {
-  const useName = exeName(exe);
-  if (process.platform !== 'win32' || (!folder && !pid && !useName)) return 'unknown';
-  const out = await ps(`$p = @(${selector(folder, pid, useName)}); if (@($p | Where-Object { $_.MainWindowHandle -ne 0 }).Count -gt 0) { 'window' } elseif ($p.Count -gt 0) { 'running' } else { 'none' }`, 8000);
+async function windowState(g) {
+  if (process.platform !== 'win32' || !canWatch(g)) return 'unknown';
+  const out = await ps(`$p = @(${selector(g)}); if (@($p | Where-Object { $_.MainWindowHandle -ne 0 }).Count -gt 0) { 'window' } elseif ($p.Count -gt 0) { 'running' } else { 'none' }`, 8000);
   const v = out.trim();
   return ['window', 'running', 'none'].includes(v) ? v : 'unknown';
 }
 
-/** Cierra el juego: primero le pide que se cierre y, si no lo hace, lo fuerza. */
-async function closeGame({ folder, pid }) {
-  if (process.platform !== 'win32' || (!folder && !pid)) return false;
-  const sel = selector(folder, pid);
-  await ps(`
+/**
+ * Cierra el juego: primero le pide que se cierre, a los 3 s lo fuerza y, si aún
+ * queda algo (juegos abiertos como administrador, que Windows no deja cerrar
+ * desde un programa normal), lo cierra con permisos de administrador (Windows
+ * pide confirmación). Devuelve 'closed', 'none' (no había nada abierto) o 'left'.
+ */
+async function closeGame(g) {
+  if (process.platform !== 'win32' || !canWatch(g)) return 'none';
+  const sel = selector(g);
+  if (g.pid) await new Promise((r) => execFile('taskkill', ['/PID', String(g.pid), '/T'], { windowsHide: true }, () => r()));
+  const out = await ps(`
     $p = @(${sel})
-    foreach ($x in $p) { try { [void]$x.CloseMainWindow() } catch {} }
-    $t = 0
-    while ($t -lt 30 -and @($p | Where-Object { -not $_.HasExited }).Count -gt 0) { Start-Sleep -Milliseconds 100; $t++ }
-    $p | Where-Object { -not $_.HasExited } | Stop-Process -Force -ErrorAction SilentlyContinue
-  `);
-  if (pid) {
-    await new Promise((r) => execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => r()));
-  }
-  return true;
+    if ($p.Count -eq 0) { 'none' } else {
+      foreach ($x in $p) { try { [void]$x.CloseMainWindow() } catch {} }
+      $t = 0
+      while ($t -lt 30 -and @($p | Where-Object { -not $_.HasExited }).Count -gt 0) { Start-Sleep -Milliseconds 100; $t++ }
+      $p | Where-Object { -not $_.HasExited } | Stop-Process -Force -ErrorAction SilentlyContinue
+      Start-Sleep -Milliseconds 500
+      $left = @(${sel})
+      if ($left.Count -gt 0) { 'left:' + (($left | ForEach-Object { $_.Id }) -join ',') } else { 'closed' }
+    }
+  `, 25000);
+  const res = out.trim().split(/\r?\n/).pop() || '';
+  if (!res.startsWith('left:')) return res === 'none' ? 'none' : 'closed';
+  const ids = res.slice(5).split(',').map(Number).filter((n) => n > 0 && n !== process.pid);
+  if (!ids.length) return 'closed';
+  // con permisos de administrador (aparece el aviso de Windows)
+  const args = ['/F', '/T', ...ids.flatMap((id) => ['/PID', String(id)])].join(' ');
+  await ps(`try { Start-Process -FilePath 'taskkill.exe' -ArgumentList ${quote(args)} -Verb RunAs -WindowStyle Hidden -Wait } catch {}`, 120000);
+  const still = await ps(`@(${sel}).Count`);
+  return Number(still.trim()) > 0 ? 'left' : 'closed';
 }
 
-module.exports = { folderFor, safeFolder, isRunning, closeGame, windowState };
+module.exports = { folderFor, safeFolder, isRunning, closeGame, windowState, exeName };
