@@ -9,10 +9,14 @@
 // en los dos sitios y sube AURORA_SHM_VERSION.
 #pragma once
 
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#else
+#include "../tests/posix_shim.h" // solo para probar la capa de Vulkan en Linux
+#endif
 #include <stdint.h>
 #include <string.h>
 

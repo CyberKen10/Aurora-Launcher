@@ -314,7 +314,8 @@ src/
 native/
   overlay/       barra dentro del juego (C++): DLL de DirectX 11, capa de Vulkan,
                  inyector y bloqueo del mando; se compila con CMake en GitHub Actions
-  tests/         prueba en Windows: "juego" DirectX 11 con la barra dentro
+  tests/         pruebas automáticas: "juego" DirectX 11 en Windows (con el inyector
+                 real) y "juego" Vulkan en Linux (lavapipe + capa de validación)
   third_party/   MinHook (licencia BSD 2 cláusulas)
 ```
 

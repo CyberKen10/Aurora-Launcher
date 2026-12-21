@@ -14,14 +14,20 @@
 #include <vulkan/vk_layer.h>
 
 #include "shared.h"
+#ifdef _WIN32
 #include "input_block.h"
 #include "MinHook.h"
+#endif
 
 #include <mutex>
 #include <unordered_map>
 #include <vector>
 
+#ifdef _WIN32
 #define AURORA_EXPORT extern "C" __declspec(dllexport)
+#else
+#define AURORA_EXPORT extern "C" __attribute__((visibility("default")))
+#endif
 
 namespace {
 
@@ -539,9 +545,11 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo* pCreat
     std::lock_guard<std::mutex> l(g_lock);
     g_inst[dkey(*pInstance)] = in;
   }
+#ifdef _WIN32
   // mientras la barra está abierta el juego no recibe el mando
   MH_STATUS st = MH_Initialize();
   if (st == MH_OK || st == MH_ERROR_ALREADY_INITIALIZED) aurora_input_block_start();
+#endif
   return VK_SUCCESS;
 }
 
@@ -585,7 +593,9 @@ AURORA_EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL AuroraVk_GetInstanceProcA
   return in ? in->gipa(instance, name) : nullptr;
 }
 
-AURORA_EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkNegotiateLoaderLayerInterfaceVersion(VkNegotiateLayerInterface* p) {
+// (con otro nombre: vk_layer.h ya declara vkNegotiateLoaderLayerInterfaceVersion sin
+// exportar; el manifiesto de la capa le dice al cargador cómo se llama aquí)
+AURORA_EXPORT VKAPI_ATTR VkResult VKAPI_CALL AuroraVk_NegotiateLoaderLayerInterfaceVersion(VkNegotiateLayerInterface* p) {
   if (!p || p->sType != LAYER_NEGOTIATE_INTERFACE_STRUCT) return VK_ERROR_INITIALIZATION_FAILED;
   if (p->loaderLayerInterfaceVersion >= 2) {
     p->pfnGetInstanceProcAddr = AuroraVk_GetInstanceProcAddr;
@@ -613,7 +623,9 @@ PFN_vkVoidFunction instanceHook(const char* name) {
 }
 } // namespace
 
+#ifdef _WIN32
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
   if (reason == DLL_PROCESS_ATTACH) DisableThreadLibraryCalls(inst);
   return TRUE;
 }
+#endif

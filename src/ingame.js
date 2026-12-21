@@ -248,7 +248,7 @@ async function registerVulkanLayer(dataDir) {
       functions: {
         vkGetInstanceProcAddr: 'AuroraVk_GetInstanceProcAddr',
         vkGetDeviceProcAddr: 'AuroraVk_GetDeviceProcAddr',
-        vkNegotiateLoaderLayerInterfaceVersion: 'vkNegotiateLoaderLayerInterfaceVersion'
+        vkNegotiateLoaderLayerInterfaceVersion: 'AuroraVk_NegotiateLoaderLayerInterfaceVersion'
       },
       enable_environment: { AURORA_OVERLAY: '1' },
       disable_environment: { DISABLE_AURORA_OVERLAY: '1' }

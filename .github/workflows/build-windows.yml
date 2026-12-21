@@ -36,11 +36,15 @@ jobs:
       - name: Compilar la barra dentro del juego (64 y 32 bits)
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           cmake -S native/overlay -B native/build64 -A x64 -DAURORA_TESTS=ON
           cmake --build native/build64 --config Release
           cmake -S native/overlay -B native/build32 -A Win32 -DAURORA_TESTS=ON
           cmake --build native/build32 --config Release
           Get-ChildItem native/bin
+          foreach ($f in 'aurora_overlay64.dll', 'aurora_overlay32.dll', 'aurora_inject64.exe', 'aurora_inject32.exe', 'aurora_vk64.dll') {
+            if (-not (Test-Path "native/bin/$f")) { throw "Falta native/bin/$f" }
+          }
 
       - name: Probar la barra dentro de un juego DirectX 11
         continue-on-error: true
@@ -86,3 +90,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" dist/*.exe --title "Aurora Launcher $GITHUB_REF_NAME" --generate-notes
+
+  # Prueba de la capa de Vulkan de la barra dentro del juego (Linux, driver por
+  # software lavapipe + capa de validación de Khronos). No bloquea la publicación.
+  vulkan-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar Vulkan por software y la capa de validación
+        run: sudo apt-get update && sudo apt-get install -y g++ libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers libx11-dev xvfb
+
+      - name: Descargar las cabeceras de Vulkan
+        run: git clone --depth 1 --branch v1.3.290 https://github.com/KhronosGroup/Vulkan-Headers native/third_party/Vulkan-Headers
+
+      - name: Probar la barra dentro de un juego Vulkan
+        run: bash native/tests/run-vulkan-test-linux.sh
