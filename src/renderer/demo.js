@@ -76,7 +76,7 @@
 
   window.aurora = {
     demo: true,
-    getState: async () => ({ folders, sound: true, fullscreen: true, version: 'demo' }),
+    getState: async () => ({ folders, sound: true, fullscreen: true, antiCheatCheck: true, version: 'demo' }),
     getGames: async () => (folders.length ? games : []),
     addFolder: async () => { folders = ['C:\\Juegos']; return games; },
     removeFolder: async (f) => { folders = folders.filter((x) => x !== f); return folders.length ? games : []; },
@@ -102,6 +102,7 @@
     ingameInfo: async () => ({ platform: 'win32', available: true, vulkan: true, enabled: false, antiCheat: null }),
     setInGame: async (id, on) => { games.find((x) => x.id === id).inGameBar = on; return { ok: true, enabled: on }; },
     openInGameLog: async () => false,
+    setAntiCheatCheck: async (on) => ({ ok: true, enabled: on }),
     setBarFocus: async (id, on) => { games.find((x) => x.id === id).barFocus = on; return { ok: true, enabled: on }; },
     launch: async (id) => {
       await delay(300);

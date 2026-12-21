@@ -653,8 +653,9 @@
     closeMenu();
     if (!api.setInGame) return;
     const on = !g.inGameBar;
+    let info = null;
     if (on) {
-      const info = await api.ingameInfo(g.id);
+      info = await api.ingameInfo(g.id);
       if (info.platform !== 'win32') { toast('La barra dentro del juego solo funciona en Windows'); return; }
       if (info.antiCheat) {
         toast(`"${g.name}" usa ${info.antiCheat}: por seguridad la barra seguirá por encima. Para que el juego no reciba el mando, activa "Quitar el mando al juego con la barra".`);
@@ -666,7 +667,11 @@
     g.inGameBar = r.enabled;
     const all = state.all.find((x) => x.id === g.id);
     if (all) all.inGameBar = r.enabled;
-    toast(on ? `Barra dentro del juego activada para "${g.name}". Se aplica la próxima vez que lo abras.` : `Barra dentro del juego desactivada para "${g.name}"`);
+    if (on && info && info.antiCheatIgnored) {
+      toast(`Barra dentro del juego activada para "${g.name}", que usa ${info.antiCheatIgnored}: el antitrampas puede bloquearla o banear tu cuenta.`);
+    } else {
+      toast(on ? `Barra dentro del juego activada para "${g.name}". Se aplica la próxima vez que lo abras.` : `Barra dentro del juego desactivada para "${g.name}"`);
+    }
   }
 
   // Barra normal (por encima del juego) que se queda con el foco: así el juego deja de
@@ -916,6 +921,8 @@
       ? `Sonidos propios activos: ${names.map((n) => SFX_FILE_NAMES[n] || n).join(', ')}`
       : 'Usando los sonidos integrados.';
     $('#optFullscreen').checked = state.settings.fullscreen;
+    $('#optAntiCheat').checked = state.settings.antiCheatCheck !== false;
+    $('#antiCheatHint').hidden = state.settings.antiCheatCheck !== false;
     $('#version').textContent = `Aurora Launcher ${state.settings.version || ''}${api.demo ? ' · modo demo' : ''}`;
   }
 
@@ -1935,6 +1942,14 @@
   $('#optFullscreen').addEventListener('change', (e) => {
     state.settings.fullscreen = e.target.checked;
     api.setSetting('fullscreen', e.target.checked);
+  });
+  $('#optAntiCheat').addEventListener('change', async (e) => {
+    const want = e.target.checked;
+    const r = api.setAntiCheatCheck ? await api.setAntiCheatCheck(want) : { ok: false, enabled: true };
+    state.settings.antiCheatCheck = r.ok ? r.enabled : true;
+    e.target.checked = state.settings.antiCheatCheck;
+    $('#antiCheatHint').hidden = state.settings.antiCheatCheck;
+    if (r.ok) toast(r.enabled ? 'Comprobación de antitrampas activada' : 'Comprobación de antitrampas desactivada: riesgo de baneo en juegos con antitrampas');
   });
 
   document.addEventListener('mousedown', (e) => {

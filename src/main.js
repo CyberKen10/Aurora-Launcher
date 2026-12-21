@@ -418,6 +418,14 @@ function inGameEnabled(id) {
   return ingame.supported() && !!(config.get().overrides[id] || {}).inGameBar;
 }
 
+/**
+ * ¿Se comprueba si el juego tiene antitrampas antes de meter la barra? Activado
+ * siempre salvo que el usuario lo desactive en Ajustes (bajo su responsabilidad).
+ */
+function antiCheatCheck() {
+  return config.get().antiCheatCheck !== false;
+}
+
 /** Barra normal que se queda con el foco (el juego deja de recibir el mando). */
 function barFocusEnabled(id) {
   return process.platform === 'win32' && !!(config.get().overrides[id] || {}).barFocus;
@@ -448,7 +456,8 @@ async function attachInGame(c) {
   const name = (games.find((g) => g.id === c.id) || {}).name || c.id;
   if (!ingame.available()) { inGameLog(`"${name}": esta versión no trae el módulo de la barra dentro del juego`); return; }
   const ac = ingame.antiCheat(c.folder);
-  if (ac) { inGameLog(`"${name}": tiene ${ac}; por seguridad la barra irá por encima, no dentro`); return; }
+  if (ac && antiCheatCheck()) { inGameLog(`"${name}": tiene ${ac}; por seguridad la barra irá por encima, no dentro`); return; }
+  if (ac) inGameLog(`"${name}": tiene ${ac}, pero la comprobación de antitrampas está desactivada en Ajustes: se intentará meter la barra igualmente (riesgo de baneo)`);
   if (!ingame.openShm()) { inGameLog(`"${name}": no se pudo crear la memoria compartida (${ingame.shmError()})`); return; }
   inGameLog(`"${name}": esperando a que el juego abra su ventana…`);
   const tried = new Set();
@@ -468,8 +477,9 @@ async function attachInGame(c) {
     const st2 = ingame.status();
     if (st2 && st2.live) continue;
     // última comprobación de antitrampas: junto al ejecutable que se va a tocar y en marcha
-    const acExe = target.path ? ingame.antiCheat(path.dirname(target.path)) : null;
-    const acRun = acExe ? null : await gamectl.runningAntiCheat();
+    const check = antiCheatCheck();
+    const acExe = check && target.path ? ingame.antiCheat(path.dirname(target.path)) : null;
+    const acRun = !check || acExe ? null : await gamectl.runningAntiCheat();
     if (acExe || acRun) {
       inGameLog(`"${name}": ${acExe ? `tiene ${acExe}` : `hay un antitrampas en marcha (${acRun})`}; por seguridad la barra irá por encima, no dentro`);
       return;
@@ -839,7 +849,7 @@ async function overlayAction({ act, id }) {
 function registerIpc() {
   ipcMain.handle('get-state', async () => {
     const cfg = config.get();
-    return { folders: cfg.folders, sound: cfg.sound !== false, fullscreen: cfg.fullscreen !== false, version: app.getVersion() };
+    return { folders: cfg.folders, sound: cfg.sound !== false, fullscreen: cfg.fullscreen !== false, antiCheatCheck: cfg.antiCheatCheck !== false, version: app.getVersion() };
   });
 
   ipcMain.handle('get-games', () => refresh());
@@ -1089,7 +1099,9 @@ function registerIpc() {
       available: ingame.available(),
       vulkan: ingame.vulkanAvailable(),
       enabled: inGameEnabled(id),
-      antiCheat: ingame.antiCheat(dir),
+      antiCheat: antiCheatCheck() ? ingame.antiCheat(dir) : null,
+      // tiene antitrampas pero el usuario desactivó la comprobación
+      antiCheatIgnored: antiCheatCheck() ? null : ingame.antiCheat(dir),
       steam: !!(g && g.type === 'steam')
     };
   });
@@ -1100,7 +1112,7 @@ function registerIpc() {
     if (on) {
       if (!ingame.supported()) return { ok: false, message: 'Solo funciona en Windows' };
       if (!ingame.available()) return { ok: false, message: 'Esta versión no trae el módulo de la barra dentro del juego' };
-      const ac = ingame.antiCheat(gamectl.folderFor(g, withExeOverride(g).target, config.get().folders));
+      const ac = antiCheatCheck() ? ingame.antiCheat(gamectl.folderFor(g, withExeOverride(g).target, config.get().folders)) : null;
       if (ac) return { ok: false, message: `Este juego usa ${ac}: meter algo dentro podría suponer un baneo` };
     }
     config.update((c) => {
@@ -1125,6 +1137,28 @@ function registerIpc() {
     const c = current && current.id === id && !current.ended ? current : null;
     if (c) watchGameFocus(c).catch(() => {});
     return true;
+  });
+  // Desactivar la comprobación de antitrampas: solo tras confirmarlo (aviso de baneo)
+  ipcMain.handle('set-anticheat-check', async (_e, on) => {
+    if (!on) {
+      const res = await dialog.showMessageBox(win, {
+        type: 'warning',
+        title: 'Comprobación de antitrampas',
+        message: '¿Desactivar la comprobación de antitrampas?',
+        detail: 'Aurora podrá meter la barra dentro de juegos con antitrampas (EA Javelin, Easy Anti-Cheat, BattlEye, Vanguard…). '
+          + 'Esos sistemas detectan cualquier programa que se mete en el juego aunque no sea una trampa: tu cuenta puede ser '
+          + 'baneada de forma permanente, y en muchos de esos juegos ni siquiera funcionará porque el antitrampas lo bloquea.\n\n'
+          + 'Hazlo solo con juegos sin partidas en línea o si aceptas el riesgo.',
+        buttons: ['Cancelar', 'Desactivar igualmente'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true
+      });
+      if (res.response !== 1) return { ok: false, enabled: true };
+    }
+    config.update((c) => { if (on) delete c.antiCheatCheck; else c.antiCheatCheck = false; });
+    inGameLog(`comprobación de antitrampas ${on ? 'activada' : 'DESACTIVADA por el usuario'}`);
+    return { ok: true, enabled: !!on };
   });
   ipcMain.handle('set-bar-focus', (_e, id, on) => {
     if (!games.some((g) => g.id === id)) return { ok: false, message: 'Juego no encontrado' };

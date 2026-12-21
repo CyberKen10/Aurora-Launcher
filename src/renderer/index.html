@@ -165,10 +165,12 @@
     </div>
     <p class="hint small">Portadas, fondos, iconos, descripciones y notas se descargan gratis de Steam, GOG, Microsoft Store y Wikipedia, sin claves. Si un juego no sale bien, mira el registro de búsquedas.</p>
     <h3>Barra dentro del juego</h3>
-    <p class="hint small">Para que la barra rápida no saque al juego de pantalla completa, actívala en cada juego desde su menú de opciones (<b>Barra dentro del juego</b>). Funciona con juegos DirectX 9, 11 y 12 y OpenGL (también de Steam) y Vulkan (los que abre Aurora). Mientras la barra está abierta, el juego no recibe el mando. No se activa nunca en juegos con antitrampas: en esos puedes activar <b>Quitar el mando al juego con la barra</b> (la barra se queda con el foco).</p>
+    <p class="hint small">Para que la barra rápida no saque al juego de pantalla completa, actívala en cada juego desde su menú de opciones (<b>Barra dentro del juego</b>). Funciona con juegos DirectX 9, 11 y 12 y OpenGL (también de Steam) y Vulkan (los que abre Aurora). Mientras la barra está abierta, el juego no recibe el mando. Por seguridad no se activa en juegos con antitrampas (lo puedes cambiar abajo, bajo tu responsabilidad); en esos juegos puedes activar <b>Quitar el mando al juego con la barra</b> (la barra se queda con el foco).</p>
     <div class="sheet-buttons">
       <button class="btn-pill" id="btnInGameLog">Ver registro de la barra dentro del juego</button>
     </div>
+    <label class="toggle"><input type="checkbox" id="optAntiCheat"><span>Comprobar antitrampas antes de meter la barra (recomendado)</span></label>
+    <p class="hint small" id="antiCheatHint" hidden>Comprobación desactivada: Aurora meterá la barra también en juegos con antitrampas. Tu cuenta puede ser baneada.</p>
     <h3>Música del menú</h3>
     <button class="btn-row" id="btnMusicMode">Música de fondo <b id="musicModeLabel">Ambiente Aurora</b></button>
     <div class="sheet-buttons">

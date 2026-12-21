@@ -219,7 +219,10 @@ Cómo funciona:
 - **Nunca se activa en juegos con antitrampas** (EA Javelin, como en EA Sports FC;
   Easy Anti-Cheat, BattlEye, Vanguard, etc.): Aurora lo busca en la carpeta del
   juego, junto a su ejecutable y entre los programas en marcha, y no lo permite,
-  porque meter algo dentro de esos juegos puede suponer un baneo.
+  porque meter algo dentro de esos juegos puede suponer un baneo. Se puede
+  desactivar en *Ajustes → Comprobar antitrampas antes de meter la barra* (pide
+  confirmación): entonces Aurora lo intenta igualmente y lo apunta en el registro,
+  pero el antitrampas puede bloquearlo o banear la cuenta.
 - En esos juegos puedes activar **Quitar el mando al juego con la barra** en sus
   opciones: la barra normal se queda con el foco, así que la mayoría de juegos
   dejan de leer el mando mientras está abierta. Algunos juegos a pantalla
