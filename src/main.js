@@ -59,6 +59,7 @@ let overlay = null; // barra rápida (botón central del mando)
 let overlayToggledAt = 0;
 let overlayHideTimer = null;
 const waitCancel = new Set();
+let lastBlurAt = 0;
 let overlayFromLauncher = false;
 
 function createWindow() {
@@ -87,6 +88,7 @@ function createWindow() {
   win.once('ready-to-show', () => win.show());
   win.on('restore', () => win.webContents.send('window-restored'));
   win.on('focus', () => win.webContents.send('window-focused'));
+  win.on('blur', () => { lastBlurAt = Date.now(); });
   win.on('closed', () => { win = null; app.quit(); });
 }
 
@@ -292,7 +294,7 @@ function launchGame(original) {
       }
 
       if (!target || !fs.existsSync(target) || !/\.exe$/i.test(target)) {
-        setCurrent({ id: game.id, pid: null, folder: gamectl.folderFor(game, target, config.get().folders), startedAt: Date.now() });
+        setCurrent({ id: game.id, pid: null, exe: target, folder: gamectl.folderFor(game, target, config.get().folders), startedAt: Date.now() });
         shell.openPath(target || game.target).then((err) => done(!err, err));
         return;
       }
@@ -307,7 +309,7 @@ function launchGame(original) {
 
       const startedAt = Date.now();
       running = { id: game.id, child, startedAt };
-      setCurrent({ id: game.id, pid: child.pid, folder: gamectl.folderFor(game, target, config.get().folders), startedAt });
+      setCurrent({ id: game.id, pid: child.pid, exe: target, folder: gamectl.folderFor(game, target, config.get().folders), startedAt });
 
       child.once('error', (e) => {
         running = null;
@@ -687,9 +689,15 @@ function registerIpc() {
     waitCancel.delete(id);
     const started = Date.now();
     const c = current && current.id === id ? current : null;
-    if (!c || process.platform !== 'win32' || (!c.folder && !c.pid)) {
-      // no hay forma de saberlo: se espera un rato prudente
-      await new Promise((r) => setTimeout(r, 7000));
+    const gameInFront = () => {
+      // el launcher ha perdido el foco y no es por nuestra barra: el juego se ha puesto delante
+      const focused = BrowserWindow.getFocusedWindow();
+      return lastBlurAt > started && !focused;
+    };
+    if (!c || process.platform !== 'win32' || (!c.folder && !c.pid && !c.exe)) {
+      // no hay forma de vigilar el proceso: hasta que el juego se ponga delante, o 10 s
+      while (Date.now() - started < 10000 && !gameInFront() && !waitCancel.has(id)) await new Promise((r) => setTimeout(r, 250));
+      waitCancel.delete(id);
       return { state: 'unknown' };
     }
     const isSteam = (games.find((g) => g.id === id) || {}).type === 'steam';
@@ -697,14 +705,17 @@ function registerIpc() {
     let lastProgress = 0;
     for (;;) {
       if (current !== c || c.ended || waitCancel.has(id)) { waitCancel.delete(id); return { state: 'cancelled' }; }
-      const st = await gamectl.windowState({ folder: c.folder, pid: c.pid });
+      if (gameInFront()) return { state: 'window' };
+      const st = await gamectl.windowState({ folder: c.folder, pid: c.pid, exe: c.exe });
       const t = Date.now() - started;
-      if (st === 'window') return { state: 'window' };
+      if (st === 'window' || gameInFront()) return { state: 'window' };
+      // abierto pero sin ventana que se pueda ver desde aquí: no se espera eternamente
+      if (st === 'running' && t > 15000) return { state: 'window' };
       if (st === 'none' && t > graceMs) return { state: 'gone' };
       if (st === 'unknown' && t > 10000) return { state: 'unknown' };
       if (t > 180000) return { state: 'timeout' };
       if (t - lastProgress > 10000) { lastProgress = t; win && win.webContents.send('launch-progress', { id, elapsed: t, state: st }); }
-      await new Promise((r) => setTimeout(r, 900));
+      for (let k = 0; k < 4 && !gameInFront(); k++) await new Promise((r) => setTimeout(r, 200));
     }
   });
   ipcMain.handle('cancel-wait', (_e, id) => { waitCancel.add(id); });

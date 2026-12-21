@@ -46,8 +46,11 @@ function ps(script, timeout = 15000) {
 
 const quote = (s) => `'${String(s).replace(/'/g, "''")}'`;
 
-function selector(folder, pid) {
+function selector(folder, pid, name) {
   const parts = [];
+  // por nombre del ejecutable: sirve aunque Windows no deje leer la ruta
+  // (juegos abiertos como administrador o con antitrampas)
+  if (name) parts.push(`($_.ProcessName -eq ${quote(name)})`);
   if (folder) parts.push(`($_.Path -and $_.Path.StartsWith(${quote(folder + path.sep)}, [StringComparison]::OrdinalIgnoreCase))`);
   if (pid) parts.push(`($_.Id -eq ${Number(pid)})`);
   return `Get-Process | Where-Object { $_.Id -ne ${process.pid} -and (${parts.join(' -or ') || '$false'}) }`;
@@ -64,9 +67,11 @@ async function isRunning({ folder, pid }) {
  * Estado del juego mientras carga: 'window' si ya tiene ventana visible,
  * 'running' si está abierto pero aún sin ventana, 'none' si no hay nada.
  */
-async function windowState({ folder, pid }) {
-  if (process.platform !== 'win32' || (!folder && !pid)) return 'unknown';
-  const out = await ps(`$p = @(${selector(folder, pid)}); if (@($p | Where-Object { $_.MainWindowHandle -ne 0 }).Count -gt 0) { 'window' } elseif ($p.Count -gt 0) { 'running' } else { 'none' }`, 8000);
+async function windowState({ folder, pid, exe }) {
+  const name = exe ? path.basename(exe).replace(/\.(exe|lnk)$/i, '') : '';
+  const useName = name.length >= 3 && !/^(launcher|start|play|game|setup|run)$/i.test(name) ? name : null;
+  if (process.platform !== 'win32' || (!folder && !pid && !useName)) return 'unknown';
+  const out = await ps(`$p = @(${selector(folder, pid, useName)}); if (@($p | Where-Object { $_.MainWindowHandle -ne 0 }).Count -gt 0) { 'window' } elseif ($p.Count -gt 0) { 'running' } else { 'none' }`, 8000);
   const v = out.trim();
   return ['window', 'running', 'none'].includes(v) ? v : 'unknown';
 }
