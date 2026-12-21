@@ -1050,3 +1050,9 @@ body.hub-open .hub-section { animation: hubIn .7s .18s var(--ease) both; }
 .cc-stats span { font-size: 1.4vh; color: var(--dim); }
 .cc-stats .cc-top { max-width: 46vh; }
 .cc-stats .cc-top b { font-size: 2vh; overflow: hidden; text-overflow: ellipsis; padding-top: .5vh; }
+
+/* Aviso mientras el juego tarda en abrir */
+#splashHint { position: absolute; right: 4.4vw; bottom: 2.4vh; font-size: 1.5vh; color: rgba(255,255,255,.6); animation: fadeIn .5s forwards; opacity: 0; }
+#splashHint[hidden] { display: none; }
+#splashHint b { display: inline-block; padding: .1vh .7vh; border-radius: .5vh; background: rgba(255,255,255,.14); color: #fff; font-weight: 600; margin: 0 .3vh; }
+.menu-title { font-size: 1.5vh; color: rgba(244,246,251,.62); margin: .4vh .6vh 1vh; max-width: 52vh; }

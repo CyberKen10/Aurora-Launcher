@@ -63,8 +63,8 @@ async function statSafe(p) {
   }
 }
 
-/** Busca el .exe con más pinta de ser el juego dentro de una carpeta. */
-async function findBestExe(gameDir, folderName) {
+/** Todos los .exe de la carpeta del juego, del que más pinta tiene de ser el juego al que menos. */
+async function listExes(gameDir, folderName) {
   const candidates = [];
   const want = norm(folderName);
   let visited = 0;
@@ -84,7 +84,9 @@ async function findBestExe(gameDir, folderName) {
         let score = Math.log10(st.size) * 4;
         if (n === want) score += 60;
         else if (want && (n.includes(want) || want.includes(n)) && n.length > 2) score += 35;
-        if (/win64-shipping|shipping/i.test(e.name)) score += 10;
+        // el .exe de la raíz suele ser el que arranca bien el juego (p. ej. Unreal
+        // Engine: el de la raíz abre Binaries\Win64\*-Shipping.exe con los parámetros correctos)
+        if (depth === 0) score += 12;
         if (/launcher/i.test(e.name)) score -= 8;
         if (/x86|32/i.test(e.name) && candidates.some((c) => !/x86|32/i.test(c.name))) score -= 4;
         if (EXE_BLACKLIST.test(e.name)) score -= 120;
@@ -96,7 +98,12 @@ async function findBestExe(gameDir, folderName) {
 
   await walk(gameDir, 0);
   candidates.sort((a, b) => b.score - a.score);
-  const best = candidates[0];
+  return candidates;
+}
+
+/** Busca el .exe con más pinta de ser el juego dentro de una carpeta. */
+async function findBestExe(gameDir, folderName) {
+  const best = (await listExes(gameDir, folderName))[0];
   return best && best.score > -60 ? best.full : null;
 }
 
@@ -315,4 +322,4 @@ async function scanLibrary(folders) {
   return all;
 }
 
-module.exports = { scanLibrary, findBestExe, parseAcf, norm };
+module.exports = { scanLibrary, findBestExe, listExes, parseAcf, norm };

@@ -90,6 +90,15 @@
     renameGame: async (id, name) => { const g = games.find((x) => x.id === id); g.name = name; return g; },
     setHidden: async (id, hidden) => { games.find((x) => x.id === id).hidden = hidden; return true; },
     setSetting: async () => true,
+    // demo8 simula un juego que se cierra nada más abrirse (ejecutable equivocado)
+    waitGameWindow: async (id) => { await delay(id === 'demo8' ? 1500 : 1200); return { state: id === 'demo8' ? 'gone' : 'window' }; },
+    cancelWait: async () => {},
+    listExes: async (id) => ({ steam: false, custom: false, current: 'C:\\Juegos\\Juego\\Juego.exe', list: [
+      { path: 'C:\\Juegos\\Juego\\Juego.exe', rel: 'Juego.exe' },
+      { path: 'C:\\Juegos\\Juego\\Binaries\\Win64\\Juego-Win64-Shipping.exe', rel: 'Binaries\\Win64\\Juego-Win64-Shipping.exe' },
+      { path: 'C:\\Juegos\\Juego\\Launcher.exe', rel: 'Launcher.exe' }] }),
+    setExe: async () => true,
+    pickExe: async () => null,
     launch: async (id) => {
       await delay(300);
       games.find((x) => x.id === id).lastPlayed = Date.now();

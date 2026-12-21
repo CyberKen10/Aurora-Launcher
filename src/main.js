@@ -5,7 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
 const { pathToFileURL } = require('url');
-const { scanLibrary } = require('./scanner');
+const { scanLibrary, listExes } = require('./scanner');
 const config = require('./config');
 const metadata = require('./metadata');
 const db = require('./db');
@@ -58,6 +58,7 @@ let current = null; // juego en curso: { id, pid, folder, startedAt }
 let overlay = null; // barra rápida (botón central del mando)
 let overlayToggledAt = 0;
 let overlayHideTimer = null;
+const waitCancel = new Set();
 let overlayFromLauncher = false;
 
 function createWindow() {
@@ -231,9 +232,34 @@ function bringToFront() {
 
 // ---------- Lanzamiento de juegos ----------
 
-function launchGame(game) {
+/** Mensaje de error entendible para un fallo al abrir. */
+function launchError(e) {
+  const msg = String((e && e.message) || e || '');
+  if (/ENOENT|no such file|not found|cannot find/i.test(msg)) return 'No se encuentra el ejecutable';
+  if (/EACCES|EPERM|740|elevat|UNKNOWN/i.test(msg)) return 'Windows no dejó abrir el ejecutable (puede necesitar permisos de administrador)';
+  return msg || 'Error desconocido';
+}
+
+/** El juego con el ejecutable que hayas elegido tú (⋯ → Elegir ejecutable…). */
+function withExeOverride(game) {
+  const exe = (config.get().overrides[game.id] || {}).exe;
+  if (!exe || !fs.existsSync(exe)) return game;
+  const ext = path.extname(exe).toLowerCase();
+  return {
+    ...game,
+    type: ext === '.lnk' ? 'lnk' : 'exe',
+    target: exe,
+    cwd: path.dirname(exe),
+    args: '',
+    dir: game.dir || (game.type === 'steam' ? game.dir : null)
+  };
+}
+
+function launchGame(original) {
+  const game = withExeOverride(original);
   return new Promise((resolve) => {
-    const done = (ok, error) => resolve({ ok, error: error || null });
+    let settled = false;
+    const done = (ok, error) => { if (!settled) { settled = true; resolve({ ok, error: error ? launchError(error) : null }); } };
 
     try {
       if (game.type === 'steam') {
@@ -259,6 +285,7 @@ function launchGame(game) {
           args = link.args || '';
           cwd = link.cwd || path.dirname(target);
         } catch {
+          setCurrent({ id: game.id, pid: null, folder: gamectl.folderFor(game, null, config.get().folders), startedAt: Date.now() });
           shell.openPath(game.target).then((err) => done(!err, err));
           return;
         }
@@ -284,9 +311,18 @@ function launchGame(game) {
 
       child.once('error', (e) => {
         running = null;
-        if (current && current.id === game.id) { current.ended = true; current = null; clearInterval(watchTimer); }
-        done(false, e.message);
-        win && win.webContents.send('game-exited', { id: game.id, error: e.message, elapsed: 0 });
+        // Plan B: abrirlo como lo haría Windows al hacer doble clic (pide permisos de
+        // administrador si el juego los necesita y respeta lo que diga el acceso directo)
+        const via = game.type === 'lnk' ? game.target : target;
+        shell.openPath(via).then((err) => {
+          if (!err) {
+            if (current && current.pid === child.pid) { current.pid = null; startSession(current); }
+            done(true);
+            return;
+          }
+          if (current && current.id === game.id) { current.ended = true; current = null; clearInterval(watchTimer); }
+          done(false, `${e.message} / ${err}`);
+        });
       });
       child.once('spawn', () => done(true));
       child.once('exit', async () => {
@@ -417,9 +453,15 @@ function showOverlay() {
   const send = () => overlay && overlay.webContents.send('overlay-open', overlayState());
   if (overlay.webContents.isLoading()) overlay.webContents.once('did-finish-load', send);
   else send();
-  overlay.show();
   overlay.setAlwaysOnTop(true, 'screen-saver');
-  overlay.focus();
+  if (overlayFromLauncher) {
+    overlay.show();
+    overlay.focus();
+  } else {
+    // Encima del juego SIN quitarle el foco: si el juego pierde el foco, muchos
+    // salen de pantalla completa o se minimizan. El mando llega por XInput.
+    overlay.showInactive();
+  }
   overlay.moveTop();
   xinput.setNavigation(true);
   win && win.webContents.send('overlay-visible', true);
@@ -638,6 +680,69 @@ function registerIpc() {
     if (!fs.existsSync(readme)) fs.writeFileSync(readme, SOUNDS_README.replace(/\n/g, '\r\n'));
     await shell.openPath(dir);
     return dir;
+  });
+
+  // ---- Esperar a que el juego abra su ventana (pantalla de carga) ----
+  ipcMain.handle('wait-game-window', async (_e, id) => {
+    waitCancel.delete(id);
+    const started = Date.now();
+    const c = current && current.id === id ? current : null;
+    if (!c || process.platform !== 'win32' || (!c.folder && !c.pid)) {
+      // no hay forma de saberlo: se espera un rato prudente
+      await new Promise((r) => setTimeout(r, 7000));
+      return { state: 'unknown' };
+    }
+    const isSteam = (games.find((g) => g.id === id) || {}).type === 'steam';
+    const graceMs = isSteam ? 90000 : 45000; // Steam y lanzadores como EA o Ubisoft tardan en arrancar el juego
+    let lastProgress = 0;
+    for (;;) {
+      if (current !== c || c.ended || waitCancel.has(id)) { waitCancel.delete(id); return { state: 'cancelled' }; }
+      const st = await gamectl.windowState({ folder: c.folder, pid: c.pid });
+      const t = Date.now() - started;
+      if (st === 'window') return { state: 'window' };
+      if (st === 'none' && t > graceMs) return { state: 'gone' };
+      if (st === 'unknown' && t > 10000) return { state: 'unknown' };
+      if (t > 180000) return { state: 'timeout' };
+      if (t - lastProgress > 10000) { lastProgress = t; win && win.webContents.send('launch-progress', { id, elapsed: t, state: st }); }
+      await new Promise((r) => setTimeout(r, 900));
+    }
+  });
+  ipcMain.handle('cancel-wait', (_e, id) => { waitCancel.add(id); });
+
+  // ---- Elegir el ejecutable del juego ----
+  ipcMain.handle('list-exes', async (_e, id) => {
+    const g = games.find((x) => x.id === id);
+    if (!g) return { list: [], current: null };
+    const dir = g.dir || (g.target && fs.existsSync(g.target) && fs.statSync(g.target).isFile() ? path.dirname(g.target) : g.target);
+    const list = dir && fs.existsSync(dir) ? (await listExes(dir, path.basename(dir))).slice(0, 12) : [];
+    const ov = config.get().overrides[id] || {};
+    const current = ov.exe || (g.type === 'steam' ? null : g.target);
+    return {
+      steam: g.type === 'steam',
+      current,
+      custom: !!ov.exe,
+      list: list.map((x) => ({ path: x.full, rel: path.relative(dir, x.full), size: 0 }))
+    };
+  });
+  ipcMain.handle('set-exe', (_e, { id, exe }) => {
+    config.update((c) => {
+      c.overrides[id] = { ...(c.overrides[id] || {}) };
+      if (exe) c.overrides[id].exe = exe; else delete c.overrides[id].exe;
+    });
+    return true;
+  });
+  ipcMain.handle('pick-exe', async (_e, id) => {
+    const g = games.find((x) => x.id === id);
+    const res = await dialog.showOpenDialog(win, {
+      title: 'Elige el ejecutable del juego',
+      defaultPath: g && (g.dir || path.dirname(g.target || '')),
+      properties: ['openFile'],
+      filters: [{ name: 'Ejecutables y accesos directos', extensions: ['exe', 'lnk', 'bat', 'cmd'] }]
+    });
+    if (res.canceled || !res.filePaths[0]) return null;
+    const exe = res.filePaths[0];
+    config.update((c) => { c.overrides[id] = { ...(c.overrides[id] || {}), exe }; });
+    return exe;
   });
 
   ipcMain.handle('open-meta-log', async () => {

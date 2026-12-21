@@ -480,6 +480,10 @@
   }
 
   function handle(action) {
+    if (state.phase === 'launching' && action === 'back' && state.launchWaiting) {
+      api.cancelWait?.(state.launchWaiting);
+      return;
+    }
     if (state.phase !== 'home') return;
     const z = state.zone;
 
@@ -629,8 +633,8 @@
   // Menú de opciones
   // ------------------------------------------------------------------
 
-  function openMenu(g, from) {
-    const items = [
+  function openMenu(g, from, customItems, title) {
+    const items = customItems || [
       ['Jugar', () => { closeMenu(); if (from === 'library') launchFromLibrary(g); else launch(g); }],
       ['Cambiar portada…', async () => { closeMenu(); await setImage(g, 'cover'); }],
       ['Cambiar imagen de fondo…', async () => { closeMenu(); await setImage(g, 'hero'); }],
@@ -638,10 +642,12 @@
       ['Ver información del juego', () => { closeMenu(); if (from === 'library') { closeLibrary(); selectGameById(g.id); } setZone('actions'); openHub(); }],
       ['Buscar información…', () => searchInMenu(g)],
       ['Renombrar…', () => renameInMenu(g)],
+      ['Elegir ejecutable…', () => { closeMenu(); openExeChooser(g, null, from); }],
       ['Abrir ubicación del archivo', () => { closeMenu(); api.openFolder(g.id); }],
       ['Ocultar de la biblioteca', async () => { closeMenu(); await api.setHidden(g.id, true); toast(`"${g.name}" ocultado`); await reload(); }]
     ];
     el.menu.innerHTML = '';
+    if (title) el.menu.appendChild(Object.assign(document.createElement('div'), { className: 'menu-title', textContent: title }));
     state.menuItems = items.map(([label, fn]) => {
       const b = document.createElement('button');
       b.textContent = label;
@@ -941,19 +947,41 @@
     const res = await api.launch(g.id).catch((e) => ({ ok: false, error: e.message }));
 
     if (!res || !res.ok) {
-      Sfx.play('error');
-      $('#loaderText').textContent = 'No se pudo iniciar';
-      await wait(1400);
-      el.splash.classList.remove('show');
-      el.body.classList.remove('launching');
-      state.phase = 'home';
-      Music.play(1500);
-      toast(`No se pudo abrir "${g.name}"${res && res.error ? `: ${res.error}` : ''}`);
+      await launchFailed(g, `No se pudo abrir: ${(res && res.error) || 'error desconocido'}`);
       return;
     }
 
     g.lastPlayed = Date.now();
-    await wait(Math.max(0, MIN_SPLASH_MS - (Date.now() - started)));
+    const minShown = wait(Math.max(0, MIN_SPLASH_MS - (Date.now() - started)));
+
+    // 3) La pantalla de carga se queda hasta que el juego abre su ventana
+    state.launchWaiting = g.id;
+    $('#splashHint').hidden = true;
+    const hintTimer = setTimeout(() => {
+      if (state.launchWaiting !== g.id) return;
+      $('#splashHint').innerHTML = 'Pulsa <b>Esc</b> o <b>B</b> para volver al inicio (el juego seguirá abriéndose)';
+      $('#splashHint').hidden = false;
+    }, 12000);
+    const w = api.waitGameWindow
+      ? await api.waitGameWindow(g.id).catch(() => ({ state: 'unknown' }))
+      : await wait(1500).then(() => ({ state: 'window' }));
+    clearTimeout(hintTimer);
+    state.launchWaiting = null;
+    $('#splashHint').hidden = true;
+
+    if (w.state === 'cancelled') {
+      el.splash.classList.remove('show');
+      el.body.classList.remove('launching');
+      state.phase = 'home';
+      Music.play(1500);
+      toast(`"${g.name}" se sigue abriendo en segundo plano`);
+      return;
+    }
+    if (w.state === 'gone') {
+      await launchFailed(g, 'El juego se cerró nada más abrirse. Puede que no sea el ejecutable correcto.');
+      return;
+    }
+    await minShown;
 
     // 3) Fundido a negro y el launcher se aparta para dejar paso al juego
     el.flash.classList.add('on');
@@ -964,6 +992,49 @@
 
     // En modo navegador no hay ventana que minimizar: volvemos tras unos segundos
     if (api.demo) setTimeout(() => returnHome(), 2500);
+  }
+
+  /** Algo salió mal al abrir: se vuelve al inicio y se ofrece elegir otro ejecutable. */
+  async function launchFailed(g, message) {
+    state.launchWaiting = null;
+    Sfx.play('error');
+    $('#loaderText').textContent = 'No se pudo iniciar';
+    await wait(1200);
+    el.splash.classList.remove('show');
+    el.body.classList.remove('launching');
+    el.flash.classList.remove('on');
+    state.phase = 'home';
+    Music.play(1500);
+    setZone('actions');
+    openExeChooser(g, `${message} Elige el ejecutable que abre "${g.name}":`, 'home');
+  }
+
+  /** Lista de ejecutables de la carpeta del juego, manejable con el mando. */
+  async function openExeChooser(g, title, from = 'home') {
+    const info = api.listExes ? await api.listExes(g.id).catch(() => null) : null;
+    const items = [];
+    for (const x of (info && info.list) || []) {
+      const mark = info.current && x.path.toLowerCase() === info.current.toLowerCase() ? '  ✓' : '';
+      items.push([x.rel + mark, async () => {
+        closeMenu();
+        await api.setExe(g.id, x.path);
+        toast(`"${g.name}" se abrirá con ${x.rel}`);
+      }]);
+    }
+    items.push(['Buscar en el equipo…', async () => {
+      closeMenu();
+      const exe = await api.pickExe(g.id);
+      if (exe) toast(`"${g.name}" se abrirá con ${exe.split(/[\\/]/).pop()}`);
+    }]);
+    if (info && info.custom) {
+      items.push([info.steam ? 'Volver a abrirlo con Steam' : 'Volver al que eligió el launcher', async () => {
+        closeMenu();
+        await api.setExe(g.id, null);
+        toast('Ejecutable restablecido');
+      }]);
+    }
+    items.push(['Cancelar', () => closeMenu()]);
+    openMenu(g, from, items, title || `¿Con qué ejecutable se abre "${g.name}"?`);
   }
 
   async function returnHome() {

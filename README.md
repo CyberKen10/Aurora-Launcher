@@ -81,7 +81,14 @@ Cada cambio que se sube a `main` se compila solo y se publica en
   abrir un juego y vuelve al regresar al inicio.
 - **Sonidos de interfaz** suaves con eco, cada uno **sustituible por el tuyo**.
 - **Menú de opciones** por juego: cambiar portada, cambiar fondo, renombrar,
-  abrir ubicación y ocultar.
+  **elegir ejecutable**, abrir ubicación y ocultar.
+- **Pantalla de carga hasta que el juego abre**: se queda hasta que el juego
+  muestra su ventana (no se ve el escritorio mientras carga). Si tarda, Esc o B
+  vuelve al inicio sin cerrarlo.
+- **Si un juego no abre** (o se cierra nada más abrirse), sale la lista de
+  ejecutables de su carpeta para elegir el bueno, o *Buscar en el equipo…*. Si
+  Windows no deja abrirlo directamente (p. ej. necesita administrador), se abre
+  como al hacer doble clic.
 
 ## Qué juegos detecta
 
@@ -266,6 +273,9 @@ src/
 - Si un juego pasa por un lanzador intermedio que se cierra enseguida
   (habitual en algunos juegos), el launcher se queda minimizado; abre la barra
   rápida con el botón central del mando o Ctrl + Alt + Inicio.
+- La barra rápida se abre **sin quitarle el foco al juego**, para que no salga
+  de pantalla completa. Manéjala con el mando; si haces clic con el ratón, el
+  juego sí pierde el foco.
 - **Botón central y Xbox Game Bar**: Windows abre su Game Bar con ese botón.
   Para que solo salga la barra de Aurora, desactívalo en *Configuración →
   Juegos → Xbox Game Bar* (o usa Vista + Menú).

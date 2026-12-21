@@ -60,6 +60,17 @@ async function isRunning({ folder, pid }) {
   return Number(out.trim()) > 0;
 }
 
+/**
+ * Estado del juego mientras carga: 'window' si ya tiene ventana visible,
+ * 'running' si está abierto pero aún sin ventana, 'none' si no hay nada.
+ */
+async function windowState({ folder, pid }) {
+  if (process.platform !== 'win32' || (!folder && !pid)) return 'unknown';
+  const out = await ps(`$p = @(${selector(folder, pid)}); if (@($p | Where-Object { $_.MainWindowHandle -ne 0 }).Count -gt 0) { 'window' } elseif ($p.Count -gt 0) { 'running' } else { 'none' }`, 8000);
+  const v = out.trim();
+  return ['window', 'running', 'none'].includes(v) ? v : 'unknown';
+}
+
 /** Cierra el juego: primero le pide que se cierre y, si no lo hace, lo fuerza. */
 async function closeGame({ folder, pid }) {
   if (process.platform !== 'win32' || (!folder && !pid)) return false;
@@ -77,4 +88,4 @@ async function closeGame({ folder, pid }) {
   return true;
 }
 
-module.exports = { folderFor, safeFolder, isRunning, closeGame };
+module.exports = { folderFor, safeFolder, isRunning, closeGame, windowState };
