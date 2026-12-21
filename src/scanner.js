@@ -25,9 +25,11 @@ const EXE_BLACKLIST = /(unins|uninst|setup|install|redist|vcredist|vc_redist|dxs
 
 const DIR_BLACKLIST = /^(_commonredist|commonredist|redist|redistributables?|directx|__installer|installer|support|dotnet|vcredist|_redist|prereqs?|easyanticheat|battleye|engine|crashreport|crashreportclient|tools|sdk|mods?|saves?|screenshots|logs?|movies|videos|localization|__macosx)$/i;
 
-const COVER_NAMES = ['cover', 'poster', 'boxart', 'box', 'folder', 'portada', 'capsule', 'grid', 'icon'];
-const HERO_NAMES = ['hero', 'background', 'bg', 'keyart', 'fanart', 'wallpaper', 'banner', 'fondo', 'splash', 'header'];
-const LOGO_NAMES = ['logo', 'title', 'clearlogo'];
+// Solo nombres que nadie usa por casualidad: muchos juegos y emuladores traen
+// imágenes internas llamadas icon, bg, splash, header o title que no son su portada.
+const COVER_NAMES = ['cover', 'poster', 'boxart', 'portada', 'caratula', 'aurora-cover'];
+const HERO_NAMES = ['hero', 'keyart', 'fanart', 'fondo', 'aurora-hero'];
+const LOGO_NAMES = ['clearlogo', 'aurora-logo'];
 
 function idFor(p) {
   return crypto.createHash('sha1').update(p.toLowerCase()).digest('hex').slice(0, 12);
@@ -103,7 +105,7 @@ async function findArt(dir) {
   const art = { cover: null, hero: null, logo: null };
   const dirs = [dir];
   for (const e of await readdirSafe(dir)) {
-    if (e.isDirectory() && /^(art|artwork|images?|media|covers?|_aurora|aurora)$/i.test(e.name)) dirs.push(path.join(dir, e.name));
+    if (e.isDirectory() && /^(artwork|covers?|_aurora|aurora)$/i.test(e.name)) dirs.push(path.join(dir, e.name));
   }
   for (const d of dirs) {
     for (const e of await readdirSafe(d)) {
@@ -112,9 +114,12 @@ async function findArt(dir) {
       if (!IMAGE_EXT.includes(ext)) continue;
       const base = path.basename(e.name, ext).toLowerCase();
       const full = path.join(d, e.name);
-      if (!art.cover && COVER_NAMES.some((n) => base === n || base.startsWith(n + '_') || base.startsWith(n + '-'))) art.cover = full;
-      else if (!art.hero && HERO_NAMES.some((n) => base === n || base.startsWith(n + '_') || base.startsWith(n + '-'))) art.hero = full;
-      else if (!art.logo && LOGO_NAMES.some((n) => base === n || base.startsWith(n + '_') || base.startsWith(n + '-'))) art.logo = full;
+      // imágenes muy pequeñas (iconos de 32-64 px, texturas) no sirven de portada ni de fondo
+      const st = await statSafe(full);
+      if (!st || st.size < 20 * 1024) continue;
+      if (!art.cover && COVER_NAMES.includes(base)) art.cover = full;
+      else if (!art.hero && HERO_NAMES.includes(base)) art.hero = full;
+      else if (!art.logo && LOGO_NAMES.includes(base)) art.logo = full;
     }
   }
   return art;

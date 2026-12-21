@@ -94,7 +94,11 @@ function encodePath(p) {
 }
 
 function toMediaUrl(p) {
-  return p ? `aurora-file://f/${encodePath(p)}` : null;
+  if (!p) return null;
+  // la fecha del archivo en la dirección: si se vuelve a descargar, la imagen se refresca
+  let v = '';
+  try { v = `?v=${Math.round(fs.statSync(p).mtimeMs)}`; } catch { /* no existe */ }
+  return `aurora-file://f/${encodePath(p)}${v}`;
 }
 
 function publicMeta(m) {
@@ -621,6 +625,12 @@ function registerIpc() {
     return dir;
   });
 
+  ipcMain.handle('open-meta-log', async () => {
+    const f = metadata.logFile();
+    if (!f || !fs.existsSync(f)) return false;
+    await shell.openPath(f);
+    return true;
+  });
   ipcMain.handle('toggle-overlay', () => toggleOverlay());
   ipcMain.handle('play-stats', () => {
     const st = db.playStats();

@@ -111,6 +111,8 @@
       const [system, rating] = ages[i % ages.length];
       const genres = [['Acción', 'Aventura'], ['Rol', 'Mundo abierto'], ['Carreras', 'Arcade'], ['Plataformas', 'Indie'], ['Estrategia', 'Simulación']][i % 5];
       const pct = 62 + ((i * 7) % 36);
+      // como un juego que solo está en la Microsoft Store: sin géneros ni modos
+      if (i === 6) return { storeName: g.name, short: 'Juego de consola de ejemplo.', about: '', developers: ['Estudio'], sources: ['microsoft'], reviews: { percent: 84, total: 512, label: 'Microsoft Store' } };
       return {
         appId: null,
         storeName: g.name,

@@ -706,11 +706,11 @@
   }
 
   function searchInMenu(g) {
-    promptInMenu('Nombre del juego en la tienda de Steam', g.name, async (q) => {
+    promptInMenu('Nombre del juego (como aparece en las tiendas o en Wikipedia)', g.name, async (q) => {
       toast('Buscando información…');
       const data = await api.getMeta(g.id, { query: q, force: true }).catch(() => null);
-      state.meta.set(g.id, data);
-      applyMetaArt(g, data);
+      state.meta.set(g.id, normMeta(data));
+      applyMetaArt(g, data, true);
       if (currentGame() === g) renderMeta(g);
       toast(data ? `Información encontrada: ${data.storeName || g.name}` : 'No se encontró ese juego en la tienda');
     });
@@ -1036,18 +1036,29 @@
     node.setAttribute('aria-label', `${value5.toFixed(1)} de 5 estrellas`);
   }
 
+  // Todas las listas existen siempre, venga la información de donde venga
+  function normMeta(m) {
+    if (!m) return null;
+    const arr = (x) => (Array.isArray(x) ? x.filter(Boolean) : []);
+    return {
+      ...m,
+      genres: arr(m.genres), categories: arr(m.categories), developers: arr(m.developers), publishers: arr(m.publishers),
+      platforms: arr(m.platforms), screenshots: arr(m.screenshots).filter((x) => x && x.thumb), critics: arr(m.critics), sources: arr(m.sources)
+    };
+  }
+
   async function loadMeta(g) {
     if (state.meta.has(g.id) || state.metaLoading.has(g.id)) return;
     state.metaLoading.add(g.id);
     const data = await api.getMeta(g.id).catch(() => null);
     state.metaLoading.delete(g.id);
-    state.meta.set(g.id, data);
+    state.meta.set(g.id, normMeta(data));
     applyMetaArt(g, data);
     if (currentGame() === g) renderMeta(g);
   }
 
   // Si un juego sin imágenes propias se ha identificado en Steam, usa su arte oficial
-  function applyMetaArt(g, data) {
+  function applyMetaArt(g, data, force) {
     if (!data) return;
     const im = data.images || {};
     const next = {
@@ -1058,7 +1069,7 @@
       metaIcon: im.icon || g.metaIcon || null
     };
     const changed = Object.keys(next).some((k) => (next[k] || null) !== (g[k] || null));
-    if (!changed) return;
+    if (!changed && !force) return;
     Object.assign(g, next);
     art.delete(g.id);
     resolveArt(g).then(() => {
@@ -1082,6 +1093,10 @@
   }
 
   function renderMeta(g) {
+    try { renderMetaInner(g); } catch (e) { console.error('Información del juego:', e); }
+  }
+
+  function renderMetaInner(g) {
     const m = state.meta.get(g.id);
     const loading = !state.meta.has(g.id);
 
@@ -1561,6 +1576,10 @@
   }
   $('#btnRefetchMissing').addEventListener('click', () => refetch(false));
   $('#btnRefetchAll').addEventListener('click', () => refetch(true));
+  $('#btnMetaLog').addEventListener('click', async () => {
+    const ok = api.openMetaLog ? await api.openMetaLog() : false;
+    if (!ok) toast('Todavía no hay búsquedas registradas');
+  });
 
   if (api.onMetaProgress) {
     api.onMetaProgress(({ done, total, name }) => {
@@ -1569,7 +1588,7 @@
     api.onMetaUpdated(({ id, meta }) => {
       const g = state.all.find((x) => x.id === id);
       if (!g) return;
-      state.meta.set(id, meta);
+      state.meta.set(id, normMeta(meta));
       applyMetaArt(g, meta);
       if (currentGame() === g) renderMeta(g);
     });

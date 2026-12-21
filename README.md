@@ -103,7 +103,7 @@ Para cada juego, el launcher busca (en este orden):
 | Dónde | Portada (cuadrada) | Fondo (panorámico) | Logo |
 |---|---|---|---|
 | `<carpeta>\covers\` | `Nombre del juego.jpg` | `Nombre del juego-hero.jpg` | `Nombre del juego-logo.png` |
-| Dentro de la carpeta del juego | `cover.jpg`, `poster.jpg`, `boxart.jpg` | `hero.jpg`, `background.jpg`, `keyart.jpg` | `logo.png` |
+| Dentro de la carpeta del juego (o su subcarpeta `artwork`) | `cover.jpg`, `poster.jpg`, `boxart.jpg`, `portada.jpg` | `hero.jpg`, `fondo.jpg`, `keyart.jpg`, `fanart.jpg` | `clearlogo.png` |
 | Junto a un acceso directo | `Juego.jpg` | `Juego-hero.jpg` | `Juego-logo.png` |
 
 También puedes elegir la imagen desde el menú **⋯** del juego. Si no hay

@@ -57,6 +57,22 @@ function init({ fetch, artDir: dir }) {
   artDir = dir;
 }
 
+// Registro de búsquedas (cache\busquedas.log): qué se buscó, dónde se encontró y
+// qué imágenes fallaron. Sirve para saber por qué un juego no tiene portada o fondo.
+function logFile() {
+  return artDir ? path.join(path.dirname(artDir), 'busquedas.log') : null;
+}
+
+function log(line) {
+  const f = logFile();
+  if (!f) return;
+  try {
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    try { if (fs.statSync(f).size > 1024 * 1024) fs.renameSync(f, f + '.old'); } catch { /* aún no existe */ }
+    fs.appendFileSync(f, `[${new Date().toLocaleString('es-ES')}] ${line}\n`);
+  } catch { /* sin registro */ }
+}
+
 // ------------------------------------------------------------------
 // Utilidades
 // ------------------------------------------------------------------
@@ -697,25 +713,28 @@ async function fromGog(name) {
 // Descarga de imágenes
 // ------------------------------------------------------------------
 
+const short = (u) => String(u).replace(/^https?:\/\//, '').slice(0, 110);
+
 const EXT = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif', 'image/x-icon': '.ico', 'image/vnd.microsoft.icon': '.ico' };
 
-async function download(urls, base) {
-  for (const url of urls.filter(Boolean)) {
+async function download(urls, base, tried) {
+  for (const url of [...new Set(urls.filter(Boolean))]) {
     try {
-      const res = await request(url);
+      const res = await request(url).catch((e) => { if (tried) tried.push(`${short(url)} → ${e.message}`); throw e; });
       let type = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
       // algunos CDN sirven los .ico como binario genérico
       if (!type.startsWith('image/')) {
         const ext = (url.match(/\.(ico|png|jpe?g|webp)(?:\?|$)/i) || [])[1];
-        if (!ext) continue;
+        if (!ext) { if (tried) tried.push(`${short(url)} → no es una imagen (${type})`); continue; }
         type = { ico: 'image/x-icon', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp' }[ext.toLowerCase()];
       }
       const buf = Buffer.from(await res.arrayBuffer());
-      if (buf.length < 512 || buf.length > 20 * 1024 * 1024) continue;
+      if (buf.length < 512 || buf.length > 20 * 1024 * 1024) { if (tried) tried.push(`${short(url)} → tamaño no válido`); continue; }
       fs.mkdirSync(artDir, { recursive: true });
       for (const old of Object.values(EXT)) { try { fs.unlinkSync(base + old); } catch { /* no existía */ } }
       const file = base + (EXT[type] || '.img');
       fs.writeFileSync(file, buf);
+      if (tried) tried.push(`${short(url)} → OK`);
       return file;
     } catch { /* probar la siguiente */ }
   }
@@ -738,8 +757,12 @@ function merge(base, extra) {
 
 function toPublic(row) {
   if (!row || row.status !== 'found') return null;
+  const d = row.data || {};
+  const arr = (x) => (Array.isArray(x) ? x : []);
   return {
-    ...(row.data || {}),
+    ...d,
+    genres: arr(d.genres), categories: arr(d.categories), developers: arr(d.developers), publishers: arr(d.publishers),
+    platforms: arr(d.platforms), screenshots: arr(d.screenshots), critics: arr(d.critics),
     appId: row.steam_app_id || (row.data && row.data.appId) || null,
     sources: row.sources ? row.sources.split(',') : [],
     images: { cover: row.cover, hero: row.hero, logo: row.logo, icon: row.icon }
@@ -844,20 +867,28 @@ async function getMeta(game, opts = {}) {
         logo: () => [...(sa.logo || []), steamArt && `${steamArt}/logo.png`, ...(mi().logo || []), wi.logo],
         icon: () => [...steamIconUrls, ...(sa.icon || []), gi.icon, ...(mi().icon || []), wi.icon]
       };
-      const get = (kind) => (kind === 'icon' || want(kind) ? download(lists[kind](), base(kind)) : null);
+      const tried = { cover: [], hero: [], logo: [], icon: [] };
+      const get = (kind) => (kind === 'icon' || want(kind) ? download(lists[kind](), base(kind), tried[kind]) : null);
       let [cover, hero, logo, icon] = await Promise.all(['cover', 'hero', 'logo', 'icon'].map(get));
 
       // ¿Falta algo? Segunda pasada con Microsoft Store (aunque el juego esté en Steam)
       if (ms === null && ((!cover && want('cover')) || (!hero && want('hero')) || !icon)) {
         await askMs();
         if (ms) {
-          if (!cover && want('cover')) cover = await download(ms.images.cover, base('cover'));
-          if (!hero && want('hero')) hero = await download(ms.images.hero, base('hero'));
-          if (!logo && want('logo')) logo = await download(ms.images.logo, base('logo'));
-          if (!icon) icon = await download(ms.images.icon, base('icon'));
+          if (!cover && want('cover')) cover = await download(ms.images.cover, base('cover'), tried.cover);
+          if (!hero && want('hero')) hero = await download(ms.images.hero, base('hero'), tried.hero);
+          if (!logo && want('logo')) logo = await download(ms.images.logo, base('logo'), tried.logo);
+          if (!icon) icon = await download(ms.images.icon, base('icon'), tried.icon);
         }
       }
       if (data.art) delete data.art;
+
+      log(`"${game.name}" (búsqueda: "${query}") → fuentes: ${sources.join(', ') || 'ninguna'}${steamId ? ` · Steam ${steamId}` : ''}${wiki && wiki.enTitle ? ` · Wikipedia "${wiki.enTitle}"` : ''}${ms ? ` · Microsoft Store ${ms.msId}` : ''}`);
+      for (const kind of ['cover', 'hero', 'logo', 'icon']) {
+        const label = { cover: 'portada', hero: 'fondo', logo: 'logo', icon: 'icono' }[kind];
+        if (!want(kind) && kind !== 'icon') log(`   ${label}: usa la imagen propia (${game[kind]})`);
+        else log(`   ${label}: ${tried[kind].length ? tried[kind].join(' | ') : 'ninguna fuente tiene esta imagen'}`);
+      }
 
       // ninguna petición llegó a ningún servidor: no hay internet, no se guarda nada
       if (okRequests === before) return cached ? toPublic(cached) : null;
@@ -880,6 +911,7 @@ async function getMeta(game, opts = {}) {
       return toPublic(db.getInfo(game.id));
     } catch (e) {
       console.error('Información del juego:', e);
+      log(`"${game.name}" → error: ${e && e.message}`);
       return cached ? toPublic(cached) : null;
     } finally {
       inflight.delete(game.id);
@@ -894,4 +926,4 @@ function cached(id) {
   return toPublic(db.getInfo(id));
 }
 
-module.exports = { init, getMeta, cached, stripHtml, norm, namesMatch, fromWiki, wdMetacritic, parseReviews, cleanName, wikiExtras };
+module.exports = { init, logFile, getMeta, cached, stripHtml, norm, namesMatch, fromWiki, wdMetacritic, parseReviews, cleanName, wikiExtras };

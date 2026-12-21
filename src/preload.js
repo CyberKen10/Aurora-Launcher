@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('aurora', {
   rateGame: (id, rating) => ipcRenderer.invoke('rate-game', { id, rating }),
   dbStats: () => ipcRenderer.invoke('db-stats'),
   refetchMeta: (all) => ipcRenderer.invoke('refetch-meta', { all }),
+  openMetaLog: () => ipcRenderer.invoke('open-meta-log'),
   onMetaProgress: on('meta-progress'),
   onMetaUpdated: on('meta-updated'),
   pickMusic: (kind) => ipcRenderer.invoke('pick-music', kind),
