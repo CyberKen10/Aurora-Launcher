@@ -8,9 +8,11 @@ pantalla de carga y después se aparta suavemente para dejar paso al juego.
 
 ![Inicio](docs/inicio.png)
 
-| Información del juego | |
+| Información del juego | Lo que dice la crítica |
 |---|---|
-| ![Información del juego](docs/info-juego.png) | |
+| ![Información del juego](docs/info-juego.png) | ![Lo que dice la crítica](docs/critica.png) |
+| **Barra rápida (botón central del mando)** | |
+| ![Barra rápida](docs/barra-rapida.png) | |
 
 | Pantalla de carga | Biblioteca |
 |---|---|
@@ -41,6 +43,12 @@ Cada cambio que se sube a `main` se compila solo y se publica en
 - **Biblioteca** con todos los juegos y búsqueda (empieza a escribir en el inicio).
 - **Mando, teclado y ratón**: mandos de Xbox y PlayStation (Gamepad API),
   flechas, Enter, Esc y Tab.
+- **Barra rápida con el botón central del mando**, también **en mitad de una
+  partida** (como la guía de Xbox): el juego en curso con *Volver al juego* y
+  *Cerrar juego*, los **últimos jugados** para **cambiar de juego** (cierra el
+  actual y abre el otro con su pantalla de carga) e *Ir al inicio*. Se maneja
+  con el mando (cruceta/stick, A, B). Si el botón central no responde, mantén
+  **Vista + Menú** (Back + Start) medio segundo, o pulsa Ctrl + Alt + Inicio.
 - **Fondo animado del sistema**: azul profundo con cintas de luz y partículas
   flotando. Se ve en la biblioteca y en los juegos sin imagen (teñido con el
   color de su icono).
@@ -54,6 +62,12 @@ Cada cambio que se sube a `main` se compila solo y se publica en
   **valoración de los jugadores** en estrellas con el número de reseñas,
   **Metascore**, **capturas** (se abren a pantalla completa), tiempo jugado,
   última partida y **tu propia valoración** de 0 a 5 estrellas.
+- **Lo que dice la crítica**: Metacritic, OpenCritic y las notas de IGN,
+  GameSpot, Eurogamer, Famitsu, Game Informer, Polygon… Si no hay reseñas de
+  jugadores, las estrellas muestran la nota media de la crítica.
+- **Juegos de consola** (emuladores, accesos directos, ROMs con nombres como
+  `Super Mario 64 (USA) [!]`): se limpia el nombre y la información, la nota y
+  las plataformas salen de Wikipedia/Wikidata.
 - **Centro de control** (F1, tecla Inicio o botón central del mando): Inicio,
   Biblioteca, música (pausar / siguiente), Ajustes, Minimizar y Salir.
 - **Música del menú**: ambiente integrado (música generativa propia: pads
@@ -97,12 +111,16 @@ Para cada juego se prueban varias fuentes y se combinan:
 1. **Tienda de Steam** (en español): descripción, géneros, fecha, desarrollador,
    editor, PEGI/ESRB, valoración de los jugadores, Metascore, capturas y arte oficial.
    Los juegos que no son de Steam se buscan por nombre.
-2. **Wikidata y Wikipedia**, para los juegos que no están en Steam o cuando a
-   Steam le faltan datos: descripción (en español, o en inglés si no hay),
-   desarrollador, editor, fecha, géneros, PEGI/ESRB, **nota de Metacritic** y
-   portada. Si Wikidata conoce el AppID de Steam del juego, también se usa Steam.
+2. **Wikidata y Wikipedia**, para todos los juegos (de PC y de consola):
+   descripción (en español, o en inglés si no hay), desarrollador, editor,
+   fecha, géneros, plataformas, PEGI/ESRB y portada. De la tabla de reseñas del
+   artículo en inglés salen la **nota de Metacritic**, **OpenCritic** y las
+   notas de cada medio. Si Wikidata conoce el AppID de Steam del juego, también se usa Steam.
 3. **GOG** (catálogo público): portada, fondo, icono, descripción, géneros,
    desarrollador, fecha y valoración de juegos que no están en Steam.
+
+**Imagen de fondo**: arte de Steam → fondo de GOG → una captura grande del
+juego (de Steam, GOG o Wikipedia). Si no hay ninguna, se usa la portada difuminada.
 
 **Iconos**: se descargan de internet: el icono oficial en alta resolución de
 Steam, el de GOG o el de Wikidata. Solo si no aparece en ningún sitio se usa
@@ -172,9 +190,9 @@ Los que no pongas siguen usando el sonido integrado.
 | Atrás | Esc | B / ○ |
 | Opciones del juego | Tab | Options / Y / △ |
 | Información del juego | Flecha abajo desde *Jugar* (o rueda del ratón) | Abajo |
-| Centro de control | F1 o Inicio | Botón central / View / Share |
+| Barra rápida (también dentro de un juego) | Ctrl + Alt + Inicio | Botón central, o Vista + Menú medio segundo |
+| Centro de control | F1 o Inicio | View / Share |
 | Buscar | Empieza a escribir | — |
-| Volver al launcher desde un juego | Ctrl + Alt + Inicio | — |
 
 ## Uso
 
@@ -211,6 +229,9 @@ src/
   scanner.js     detección de juegos, ejecutables, Steam y portadas
   metadata.js    información, portadas e iconos (Steam, GOG, Wikidata/Wikipedia)
   exeicon.js     icono grande sacado del .exe (último recurso)
+  xinput.js      mando leído con XInput (funciona aunque el juego tenga el foco)
+  gamectl.js     saber si un juego sigue abierto y cerrarlo
+  overlay/       barra rápida del botón central
   db.js          base de datos SQLite (biblioteca, estadísticas e información)
   config.js      configuración en %APPDATA%\Aurora Launcher\config.json
   preload.js     API segura para la interfaz
@@ -226,7 +247,19 @@ src/
 ## Notas
 
 - Si un juego pasa por un lanzador intermedio que se cierra enseguida
-  (habitual en algunos juegos), el launcher se queda minimizado; vuelve con
-  Ctrl + Alt + Inicio o haciendo clic en su icono de la barra de tareas.
+  (habitual en algunos juegos), el launcher se queda minimizado; abre la barra
+  rápida con el botón central del mando o Ctrl + Alt + Inicio.
+- **Botón central y Xbox Game Bar**: Windows abre su Game Bar con ese botón.
+  Para que solo salga la barra de Aurora, desactívalo en *Configuración →
+  Juegos → Xbox Game Bar* (o usa Vista + Menú).
+- La barra rápida se ve encima de juegos en **ventana sin bordes** (lo normal
+  hoy). Con pantalla completa exclusiva puede que Windows no la deje verse
+  encima: pon el juego en modo "sin bordes" (borderless).
+- Dentro de un juego el mando se lee con XInput: mandos de Xbox y compatibles.
+  Los de PlayStation funcionan ahí si usas Steam Input o DS4Windows; en el
+  launcher funcionan siempre.
+- *Cerrar juego* cierra los procesos cuya ruta está dentro de la carpeta del
+  juego (primero le pide que se cierre y, si no responde, lo fuerza). Nunca toca
+  carpetas generales como la raíz del disco, Windows o la de la biblioteca.
 - Es un proyecto independiente, sin relación con ningún fabricante de consolas.
   No incluye logos, sonidos ni recursos de terceros.

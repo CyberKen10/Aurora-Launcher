@@ -956,6 +956,24 @@
     returnHome();
   });
   api.onWindowRestored(() => returnHome());
+
+  // Cambiar de juego desde la barra rápida: vuelve al inicio y abre el elegido
+  api.onLaunchRequest?.(async (id) => {
+    if (state.phase === 'ingame') await returnHome();
+    for (let t = 0; t < 40 && state.phase !== 'home'; t++) await wait(100);
+    const g = state.games.find((x) => x.id === id);
+    if (!g || state.phase !== 'home') return;
+    if (state.zone === 'hub') closeHub();
+    if (!el.menu.hidden) closeMenu();
+    if (!el.settings.hidden) closeSettings();
+    if (!$('#control').hidden) closeControl();
+    if (state.zone === 'library') closeLibrary();
+    setZone('row');
+    selectGameById(id);
+    await wait(700);
+    launch(g);
+  });
+  api.onOverlayVisible?.((v) => { state.overlay = v; });
   api.onWindowFocused(() => {
     if (Date.now() - state.minimizedAt > 1500) returnHome();
   });
@@ -1053,6 +1071,8 @@
     const year = m && yearOf(m.releaseDate);
     if (year) parts.push(`<span>${year}</span>`);
     if (m && m.reviews) parts.push(`<span class="stars tiny" style="--pct:${m.reviews.percent}%"></span>`);
+    else if (m && m.metacritic) parts.push(`<span class="mc-mini ${m.metacritic.score >= 75 ? 'good' : m.metacritic.score >= 50 ? 'mid' : 'bad'}">${m.metacritic.score}</span>`);
+    if (m && m.platforms && m.platforms.length && !m.platforms.some((x) => /windows|pc|linux|mac/i.test(x))) parts.push(`<span>${esc(m.platforms.slice(0, 2).join(', '))}</span>`);
     el.metaLine.innerHTML = parts.join('<span class="sep">·</span>');
 
     // Información
@@ -1061,20 +1081,42 @@
       : 'No hay información de este juego. Usa "Buscar información…" en el menú ⋯ para indicar su nombre en la tienda.';
     $('#hubGenres').innerHTML = m ? m.genres.slice(0, 4).map((x) => `<span class="chip">${esc(x)}</span>`).join('') : '';
 
-    // Valoración de los jugadores
+    // Valoración: jugadores (Steam/GOG) o, si no hay, la nota media de la crítica
     const r = m && m.reviews;
-    $('#hubScore').textContent = r ? (r.percent / 20).toFixed(1).replace('.', ',') : '—';
-    setStars($('#hubStars'), r ? r.percent / 20 : 0);
-    $('#hubReviews').textContent = !r ? 'Sin valoraciones'
-      : r.total ? `${r.label || ''} · ${r.percent}% de ${r.total.toLocaleString('es-ES')} reseñas`
-      : (r.label || '');
+    const critic = m && (m.metacritic || m.opencritic);
+    const stars = r ? r.percent / 20 : critic ? critic.score / 20 : 0;
+    $('#hubScore').textContent = r || critic ? stars.toFixed(1).replace('.', ',') : '—';
+    setStars($('#hubStars'), stars);
+    $('#hubScoreTitle').textContent = !r && critic ? 'Valoración de la crítica' : 'Valoración de los jugadores';
+    $('#hubReviews').textContent = r
+      ? (r.total ? `${r.label || ''} · ${r.percent}% de ${r.total.toLocaleString('es-ES')} reseñas` : (r.label || ''))
+      : critic ? `Nota de la crítica (${m.metacritic ? 'Metacritic' : 'OpenCritic'})`
+      : loading ? 'Buscando valoraciones…' : 'Sin valoraciones';
     const mc = $('#hubMeta');
     if (m && m.metacritic) {
       const sc = m.metacritic.score;
       mc.hidden = false;
       mc.className = `mc ${sc >= 75 ? 'good' : sc >= 50 ? 'mid' : 'bad'}`;
       mc.innerHTML = `<b>${sc}</b><span>Metascore</span>`;
+    } else if (m && m.opencritic) {
+      const sc = m.opencritic.score;
+      mc.hidden = false;
+      mc.className = `mc ${sc >= 75 ? 'good' : sc >= 50 ? 'mid' : 'bad'}`;
+      mc.innerHTML = `<b>${sc}</b><span>OpenCritic</span>`;
     } else mc.hidden = true;
+
+    // Crítica especializada
+    const critics = (m && m.critics) || [];
+    const big = [
+      m && m.metacritic && ['Metacritic', m.metacritic.score, '/100'],
+      m && m.opencritic && ['OpenCritic', m.opencritic.score, '/100'],
+      m && m.gamerankings && ['GameRankings', m.gamerankings.score, '%']
+    ].filter(Boolean);
+    $('#criticsSection').hidden = !critics.length && big.length < 2;
+    $('#criticScores').innerHTML = big.map(([n, sc, u]) =>
+      `<div class="cs ${sc >= 75 ? 'good' : sc >= 50 ? 'mid' : 'bad'}"><b>${sc}</b><small>${u}</small><span>${esc(n)}</span></div>`).join('');
+    $('#hubCritics').innerHTML = critics.map((c) =>
+      `<div class="critic"><span class="outlet">${esc(c.outlet)}</span><span class="bar"><i style="width:${Math.max(0, Math.min(100, c.pct))}%"></i></span><b>${esc(c.score)}</b></div>`).join('');
 
     // Tu actividad
     el.cardLast.textContent = relTime(g.lastPlayed);
@@ -1100,6 +1142,7 @@
       ['Editor', m && m.publishers.join(', ')],
       ['Lanzamiento', m && m.releaseDate],
       ['Géneros', m && m.genres.join(', ')],
+      ['Plataformas', m && m.platforms && m.platforms.join(', ')],
       ['Se abre con', TYPE_LABEL[g.type] || g.type],
       ['Carpeta', g.source],
       ['Modos', m && m.categories.slice(0, 3).join(', ')],
@@ -1668,12 +1711,13 @@
 
   // Mando (Gamepad API, compatible con mandos de Xbox y PlayStation)
   const pad = { held: {}, next: {} };
-  const PAD_BUTTONS = { 0: 'confirm', 1: 'back', 9: 'menu', 3: 'menu', 12: 'up', 13: 'down', 14: 'left', 15: 'right', 16: 'home', 8: 'home' };
+  // 16 = botón central (Xbox / PS): abre la barra rápida. 8 = Vista/Share: centro de control
+  const PAD_BUTTONS = { 0: 'confirm', 1: 'back', 9: 'menu', 3: 'menu', 12: 'up', 13: 'down', 14: 'left', 15: 'right', 16: 'guide', 8: 'home' };
 
   function pollPad() {
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
     const gp = [...pads].find(Boolean);
-    if (gp && document.hasFocus()) {
+    if (gp && document.hasFocus() && !state.overlay) {
       const pressed = {};
       for (const [idx, act] of Object.entries(PAD_BUTTONS)) if (gp.buttons[idx]?.pressed) pressed[act] = true;
       const [ax = 0, ay = 0] = gp.axes;
@@ -1683,12 +1727,13 @@
       if (ay > 0.55) pressed.down = true;
 
       const now = performance.now();
-      for (const act of ['confirm', 'back', 'menu', 'home', 'up', 'down', 'left', 'right']) {
+      for (const act of ['confirm', 'back', 'menu', 'home', 'guide', 'up', 'down', 'left', 'right']) {
         if (pressed[act]) {
           if (!pad.held[act]) {
             pad.held[act] = true;
             pad.next[act] = now + 380;
-            if (state.zone === 'boot') skipBoot(); else { hideCursorSoon(); handle(act); }
+            if (act === 'guide') { if (api.toggleOverlay) api.toggleOverlay(); else handle('home'); }
+            else if (state.zone === 'boot') skipBoot(); else { hideCursorSoon(); handle(act); }
           } else if (['up', 'down', 'left', 'right'].includes(act) && now >= pad.next[act]) {
             pad.next[act] = now + 115;
             handle(act);

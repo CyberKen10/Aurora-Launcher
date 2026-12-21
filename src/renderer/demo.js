@@ -123,7 +123,11 @@
         metacritic: i % 3 === 2 ? null : { score: 58 + ((i * 11) % 40) },
         age: { system, rating, descriptors: Number(rating) >= 16 ? 'Violencia, Lenguaje soez' : Number(rating) >= 12 ? 'Violencia leve' : '' },
         screenshots: [1, 2, 3, 4, 5].map((k) => ({ thumb: art(i + k * 3, 640, 360, ''), full: art(i + k * 3, 1920, 1080, '') })),
-        reviews: { score: pct > 90 ? 9 : pct > 80 ? 8 : 6, label: pct > 90 ? 'Extremadamente positivas' : pct > 80 ? 'Muy positivas' : 'Mayormente positivas', percent: pct, total: 1200 + i * 3456, positive: 0 }
+        opencritic: i % 3 === 2 ? null : { score: 60 + ((i * 13) % 37) },
+        platforms: i % 4 === 3 ? ['PlayStation 2', 'GameCube'] : ['Microsoft Windows', 'PlayStation 5'],
+        critics: [['IGN', 9, 10], ['GameSpot', 8, 10], ['Eurogamer', 4, 5], ['Game Informer', 8.75, 10], ['Famitsu', 34, 40], ['Polygon', 8, 10]]
+          .map(([outlet, a, b]) => ({ outlet, score: `${a}/${b}`, pct: Math.round((a / b) * 100) })),
+        reviews: i % 4 === 3 ? null : { score: pct > 90 ? 9 : pct > 80 ? 8 : 6, label: pct > 90 ? 'Extremadamente positivas' : pct > 80 ? 'Muy positivas' : 'Mayormente positivas', percent: pct, total: 1200 + i * 3456, positive: 0 }
       };
     },
     dbStats: async () => ({ games: games.length, withInfo: games.length - 1, notFound: 1 }),

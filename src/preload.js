@@ -33,5 +33,8 @@ contextBridge.exposeInMainWorld('aurora', {
   quit: () => ipcRenderer.invoke('quit'),
   onGameExited: on('game-exited'),
   onWindowRestored: on('window-restored'),
-  onWindowFocused: on('window-focused')
+  onWindowFocused: on('window-focused'),
+  toggleOverlay: () => ipcRenderer.invoke('toggle-overlay'),
+  onOverlayVisible: on('overlay-visible'),
+  onLaunchRequest: on('launch-request')
 });

@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, dialog, shell, protocol, net, globalShortcut } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, protocol, net, globalShortcut, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
@@ -10,6 +10,8 @@ const config = require('./config');
 const metadata = require('./metadata');
 const db = require('./db');
 const { extractIcon } = require('./exeicon');
+const xinput = require('./xinput');
+const gamectl = require('./gamectl');
 
 const WINDOWED = process.argv.includes('--windowed');
 const AUDIO_EXT = ['.mp3', '.ogg', '.wav', '.m4a', '.flac', '.aac', '.opus', '.webm'];
@@ -52,6 +54,11 @@ protocol.registerSchemesAsPrivileged([
 let win = null;
 let games = [];
 let running = null; // { id, child, startedAt }
+let current = null; // juego en curso: { id, pid, folder, startedAt }
+let overlay = null; // barra rápida (botón central del mando)
+let overlayToggledAt = 0;
+let overlayHideTimer = null;
+let overlayFromLauncher = false;
 
 function createWindow() {
   win = new BrowserWindow({
@@ -79,6 +86,7 @@ function createWindow() {
   win.once('ready-to-show', () => win.show());
   win.on('restore', () => win.webContents.send('window-restored'));
   win.on('focus', () => win.webContents.send('window-focused'));
+  win.on('closed', () => { win = null; app.quit(); });
 }
 
 function encodePath(p) {
@@ -208,10 +216,12 @@ function launchGame(game) {
 
     try {
       if (game.type === 'steam') {
+        current = { id: game.id, pid: null, folder: gamectl.folderFor(game, null, config.get().folders), startedAt: Date.now() };
         shell.openExternal(`steam://rungameid/${game.steamAppId}`).then(() => done(true), (e) => done(false, e.message));
         return;
       }
       if (game.type === 'url') {
+        current = { id: game.id, pid: null, folder: null, startedAt: Date.now() };
         if (game.url) shell.openExternal(game.url).then(() => done(true), (e) => done(false, e.message));
         else shell.openPath(game.target).then((err) => done(!err, err));
         return;
@@ -234,6 +244,7 @@ function launchGame(game) {
       }
 
       if (!target || !fs.existsSync(target) || !/\.exe$/i.test(target)) {
+        current = { id: game.id, pid: null, folder: gamectl.folderFor(game, target, config.get().folders), startedAt: Date.now() };
         shell.openPath(target || game.target).then((err) => done(!err, err));
         return;
       }
@@ -248,9 +259,11 @@ function launchGame(game) {
 
       const startedAt = Date.now();
       running = { id: game.id, child, startedAt };
+      current = { id: game.id, pid: child.pid, folder: gamectl.folderFor(game, target, config.get().folders), startedAt };
 
       child.once('error', (e) => {
         running = null;
+        if (current && current.id === game.id) current = null;
         done(false, e.message);
         win && win.webContents.send('game-exited', { id: game.id, error: e.message, elapsed: 0 });
       });
@@ -263,6 +276,7 @@ function launchGame(game) {
         const shortLived = elapsed < 15000;
         if (!shortLived) {
           db.addPlaytime(game.id, elapsed);
+          if (current && current.pid === child.pid) current = null;
         }
         if (!shortLived) bringToFront();
         win && win.webContents.send('game-exited', { id: game.id, elapsed, shortLived });
@@ -272,6 +286,136 @@ function launchGame(game) {
       done(false, e.message);
     }
   });
+}
+
+// ---------- Barra rápida (botón central del mando) ----------
+
+function createOverlay() {
+  const display = win ? screen.getDisplayMatching(win.getBounds()) : screen.getPrimaryDisplay();
+  overlay = new BrowserWindow({
+    ...display.bounds,
+    transparent: true,
+    backgroundColor: '#00000000',
+    frame: false,
+    show: false,
+    resizable: false,
+    movable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    hasShadow: false,
+    fullscreenable: false,
+    title: 'Aurora Launcher · Barra rápida',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload-overlay.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false
+    }
+  });
+  overlay.setAlwaysOnTop(true, 'screen-saver');
+  overlay.loadFile(path.join(__dirname, 'overlay', 'overlay.html'));
+  overlay.on('closed', () => { overlay = null; });
+  overlay.on('blur', () => { if (overlay && overlay.isVisible() && !overlay.webContents.isDevToolsOpened()) hideOverlay(); });
+}
+
+function overlayVisible() {
+  return !!(overlay && overlay.isVisible());
+}
+
+function overlayState() {
+  const byId = new Map(games.map((g) => [g.id, g]));
+  const cur = current && byId.get(current.id);
+  const recent = games
+    .map(publicGame)
+    .filter((g) => !g.hidden && g.lastPlayed)
+    .sort((a, b) => b.lastPlayed - a.lastPlayed)
+    .slice(0, 8);
+  return {
+    current: cur ? { ...publicGame(cur), startedAt: current.startedAt, canClose: !!(current.folder || current.pid) } : null,
+    recent,
+    nativePad: xinput.isAvailable(),
+    inGame: !!cur && !(win && win.isFocused())
+  };
+}
+
+function showOverlay() {
+  if (!overlay) createOverlay();
+  const display = win ? screen.getDisplayMatching(win.getBounds()) : screen.getPrimaryDisplay();
+  overlay.setBounds(display.bounds);
+  clearTimeout(overlayHideTimer);
+  overlayFromLauncher = !!(win && win.isFocused());
+  const send = () => overlay && overlay.webContents.send('overlay-open', overlayState());
+  if (overlay.webContents.isLoading()) overlay.webContents.once('did-finish-load', send);
+  else send();
+  overlay.show();
+  overlay.setAlwaysOnTop(true, 'screen-saver');
+  overlay.focus();
+  overlay.moveTop();
+  xinput.setNavigation(true);
+  win && win.webContents.send('overlay-visible', true);
+
+  // comprobar si el juego sigue abierto (puede haberse cerrado por su cuenta)
+  if (current && (current.folder || current.pid)) {
+    const c = current;
+    gamectl.isRunning(c).then((alive) => {
+      if (!alive && current === c && process.platform === 'win32') {
+        current = null;
+        overlay && overlay.webContents.send('overlay-open', overlayState());
+      }
+    });
+  }
+}
+
+function hideOverlay() {
+  if (!overlay || !overlay.isVisible()) return;
+  overlay.webContents.send('overlay-close');
+  xinput.setNavigation(false);
+  win && win.webContents.send('overlay-visible', false);
+  overlayHideTimer = setTimeout(() => {
+    if (!overlay) return;
+    overlay.hide();
+    // si se abrió desde el launcher, el foco vuelve a él (no a un juego en segundo plano)
+    if (overlayFromLauncher && win && win.isVisible() && !win.isMinimized()) win.focus();
+  }, 220);
+}
+
+function toggleOverlay() {
+  const now = Date.now();
+  // el botón llega a la vez por XInput y por el mando del navegador
+  if (now - overlayToggledAt < 450) return;
+  overlayToggledAt = now;
+  if (overlayVisible()) hideOverlay();
+  else showOverlay();
+}
+
+async function closeCurrentGame() {
+  const c = current;
+  if (!c) return false;
+  current = null;
+  await gamectl.closeGame(c);
+  if (running && running.id === c.id) running = null;
+  return true;
+}
+
+async function overlayAction({ act, id }) {
+  if (act === 'resume') {
+    hideOverlay();
+  } else if (act === 'home') {
+    hideOverlay();
+    bringToFront();
+  } else if (act === 'close') {
+    hideOverlay();
+    await closeCurrentGame();
+    bringToFront();
+    win && win.webContents.send('game-exited', { id: null, closed: true });
+  } else if (act === 'launch' && id) {
+    hideOverlay();
+    if (current && current.id === id) return;
+    if (current) await closeCurrentGame();
+    bringToFront();
+    win && win.webContents.send('launch-request', id);
+  }
 }
 
 // ---------- IPC ----------
@@ -426,6 +570,10 @@ function registerIpc() {
     return dir;
   });
 
+  ipcMain.handle('toggle-overlay', () => toggleOverlay());
+  ipcMain.handle('overlay-action', (_e, data) => overlayAction(data || {}));
+  ipcMain.handle('overlay-state', () => overlayState());
+
   ipcMain.handle('minimize', () => win && win.minimize());
   ipcMain.handle('quit', () => app.quit());
 }
@@ -450,12 +598,20 @@ app.whenReady().then(async () => {
   registerIpc();
   createWindow();
 
-  // Atajo global para volver al launcher desde un juego
-  globalShortcut.register('CommandOrControl+Alt+Home', bringToFront);
+  // Atajo global para abrir la barra rápida desde un juego (además del botón central del mando)
+  globalShortcut.register('CommandOrControl+Alt+Home', toggleOverlay);
+
+  // Mando leído desde aquí (XInput): funciona aunque el juego tenga el foco
+  xinput.events.on('action', (act) => {
+    if (act === 'guide') toggleOverlay();
+    else if (overlayVisible()) overlay.webContents.send('overlay-pad', act);
+  });
+  xinput.start();
 });
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
+  xinput.stop();
   db.flush();
 });
 app.on('window-all-closed', () => app.quit());

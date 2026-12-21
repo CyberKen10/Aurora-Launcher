@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; img-src 'self' data: blob: aurora-file: https://*.steamstatic.com https://*.gog-statics.com https://upload.wikimedia.org https://commons.wikimedia.org; style-src 'self' 'unsafe-inline'; script-src 'self';">
+  <title>Barra rápida</title>
+  <link rel="stylesheet" href="overlay.css">
+</head>
+<body>
+  <div id="shade"></div>
+  <aside id="guide" aria-label="Barra rápida">
+    <header>
+      <div class="brand"><span class="dot"></span>Aurora</div>
+      <div id="clock"></div>
+    </header>
+
+    <section id="nowSection">
+      <h2>Ahora</h2>
+      <div id="now"></div>
+    </section>
+
+    <section>
+      <h2>Jugado recientemente</h2>
+      <div id="recent" class="list"></div>
+    </section>
+
+    <section class="bottom">
+      <div class="row" id="bottomRow">
+        <button class="pill" data-act="home" data-row="bottom">Ir al inicio</button>
+        <button class="pill" data-act="resume" data-row="bottom" id="btnHide">Cerrar barra</button>
+      </div>
+    </section>
+
+    <footer>
+      <span><b class="k a">A</b> Elegir</span>
+      <span><b class="k b">B</b> Volver</span>
+      <span><b class="k g">◎</b> Cerrar barra</span>
+    </footer>
+  </aside>
+
+  <div id="confirm" hidden>
+    <div class="box">
+      <p id="confirmText"></p>
+      <div class="row">
+        <button class="pill" data-confirm="yes">Sí</button>
+        <button class="pill" data-confirm="no">No</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="overlay.js"></script>
+</body>
+</html>

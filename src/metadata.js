@@ -34,6 +34,7 @@ const GOG_API = 'https://api.gog.com';
 const GOG_CATALOG = 'https://catalog.gog.com/v1/catalog';
 const UA = 'AuroraLauncher/0.3 (game launcher; Electron)';
 const METACRITIC_QID = 'Q150248';
+const META_VERSION = 2; // súbelo para volver a buscar la información ya guardada
 const VIDEO_GAME_QIDS = new Set(['Q7889', 'Q21125433', 'Q4393107', 'Q209163', 'Q64170203', 'Q865493', 'Q16070115']);
 
 const REVIEW_LABELS = {
@@ -74,6 +75,18 @@ function namesMatch(a, b) {
   const shorter = Math.min(x.length, y.length);
   const longer = Math.max(x.length, y.length);
   return (x.startsWith(y) || y.startsWith(x)) && shorter / longer >= 0.75;
+}
+
+/** Quita etiquetas típicas de ROMs y copias: "Zelda (USA) [!] (Rev 1)" → "Zelda" */
+function cleanName(name) {
+  const s = String(name || '')
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\((?:usa|europe|japan|world|eu|us|jp|pal|ntsc[^)]*|en[^)]*|es[^)]*|rev[^)]*|v\d[^)]*|disc\s*\d+|disco\s*\d+|beta|proto|demo|\w{2}(?:,\w{2})+)\)/gi, ' ')
+    .replace(/_/g, ' ')
+    .replace(/^(.+?), (The|A|An)\b/i, '$2 $1')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return s || String(name || '');
 }
 
 function decodeEntities(s) {
@@ -274,6 +287,157 @@ async function wikipediaSearch(name) {
   return null;
 }
 
+async function enTitleFor(lang, title) {
+  try {
+    const d = await getJson(`https://${lang}.wikipedia.org/w/api.php?action=query&prop=langlinks&lllang=en&format=json&formatversion=2&redirects=1&titles=${encodeURIComponent(title)}`);
+    const page = d && d.query && d.query.pages && d.query.pages[0];
+    return (page && page.langlinks && page.langlinks[0] && page.langlinks[0].title) || null;
+  } catch {
+    return null;
+  }
+}
+
+// ------------------------------------------------------------------
+// 2b. Crítica (plantilla "Video game reviews" de la Wikipedia en inglés)
+//     y capturas del artículo. Funciona igual para juegos de PC y de consola.
+// ------------------------------------------------------------------
+
+const OUTLETS = {
+  IGN: 'IGN', GSpot: 'GameSpot', GameSpot: 'GameSpot', EuroG: 'Eurogamer', Eurogamer: 'Eurogamer',
+  GI: 'Game Informer', Fam: 'Famitsu', Edge: 'Edge', EGM: 'EGM', Poly: 'Polygon', Destruct: 'Destructoid',
+  GRadar: 'GamesRadar+', PCGUS: 'PC Gamer', PCGUK: 'PC Gamer UK', NLife: 'Nintendo Life', PushSq: 'Push Square',
+  NWR: 'Nintendo World Report', GSpy: 'GameSpy', '1Up': '1UP.com', '1UP': '1UP.com', GP: 'GamePro', GT: 'GameTrailers',
+  GB: 'Giant Bomb', VG247: 'VG247', RPS: 'Rock Paper Shotgun', OXM: 'Official Xbox Magazine',
+  OPM: 'PlayStation Official Magazine', OPMUK: 'PlayStation Official Magazine UK', NPower: 'Nintendo Power',
+  Hyper: 'Hyper', JV: 'Jeuxvideo.com', VentureBeat: 'VentureBeat', TouchArcade: 'TouchArcade', TA: 'TouchArcade',
+  CVG: 'Computer and Video Games', AllGame: 'AllGame', GameRev: 'Game Revolution', GMaster: 'GamesMaster',
+  GameZone: 'GameZone', Shacknews: 'Shacknews', TheGuardian: 'The Guardian', Guardian: 'The Guardian'
+};
+
+/** Recorta la plantilla {{name ...}} respetando las llaves anidadas. */
+function extractTemplate(text, nameRe) {
+  const m = nameRe.exec(text);
+  if (!m) return null;
+  let depth = 0;
+  for (let i = m.index; i < text.length - 1; i++) {
+    if (text[i] === '{' && text[i + 1] === '{') { depth++; i++; }
+    else if (text[i] === '}' && text[i + 1] === '}') { depth--; i++; if (!depth) return text.slice(m.index + 2, i - 1); }
+  }
+  return null;
+}
+
+/** Separa los parámetros |clave = valor del nivel superior. */
+function templateParams(body) {
+  const out = {};
+  let depth = 0;
+  let cur = '';
+  const parts = [];
+  for (let i = 0; i < body.length; i++) {
+    const two = body.slice(i, i + 2);
+    if (two === '{{' || two === '[[') { depth++; cur += two; i++; continue; }
+    if (two === '}}' || two === ']]') { depth--; cur += two; i++; continue; }
+    if (body[i] === '|' && depth === 0) { parts.push(cur); cur = ''; continue; }
+    cur += body[i];
+  }
+  parts.push(cur);
+  for (const part of parts.slice(1)) {
+    const eq = part.indexOf('=');
+    if (eq < 0) continue;
+    out[part.slice(0, eq).trim()] = part.slice(eq + 1);
+  }
+  return out;
+}
+
+function cleanWikiValue(v) {
+  return String(v || '')
+    .replace(/<ref[^>]*\/>/gi, '')
+    .replace(/<ref[^>]*>[\s\S]*?<\/ref>/gi, '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/\{\{\s*rating\s*\|\s*([\d.]+)\s*\|\s*([\d.]+)[^}]*\}\}/gi, '$1/$2')
+    .replace(/\{\{\s*(?:sort|nts|abbr)\s*\|[^|}]*\|([^}]*)\}\}/gi, '$1')
+    .replace(/\{\{[^{}]*\}\}/g, '')
+    .replace(/\[\[(?:[^|\]]*\|)?([^\]]*)\]\]/g, '$1')
+    .replace(/<br\s*\/?>/gi, ' · ')
+    .replace(/<[^>]+>/g, '')
+    .replace(/'{2,}/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^[\s·]+|[\s·]+$/g, '')
+    .trim();
+}
+
+/** "PC: 9/10 · PS4: 8.5/10" → { score: '9/10', pct: 90 } (primera nota que se entiende) */
+function parseScore(v) {
+  const m = v.match(/(\d+(?:\.\d+)?)\s*\/\s*(\d+)/);
+  if (m) {
+    const pct = Math.round((Number(m[1]) / Number(m[2])) * 100);
+    if (pct >= 0 && pct <= 100) return { score: `${m[1]}/${m[2]}`, pct };
+  }
+  const pc = v.match(/(\d{1,3}(?:\.\d+)?)\s*%/);
+  if (pc && Number(pc[1]) <= 100) return { score: `${pc[1]}%`, pct: Math.round(Number(pc[1])) };
+  const letter = v.match(/^(?:[\w .]+:\s*)?([A-F][+-]?)(?:\s*·.*)?$/);
+  if (letter) {
+    const map = { A: 95, B: 80, C: 65, D: 50, E: 35, F: 20 };
+    return { score: letter[1], pct: map[letter[1][0]] + (letter[1][1] === '+' ? 3 : letter[1][1] === '-' ? -3 : 0) };
+  }
+  return null;
+}
+
+function parseReviews(wikitext) {
+  const body = extractTemplate(wikitext, /\{\{\s*video game reviews/i);
+  if (!body) return null;
+  const params = templateParams(body);
+  const out = { critics: [] };
+  for (const [key, raw] of Object.entries(params)) {
+    const value = cleanWikiValue(raw);
+    if (!value) continue;
+    if (key === 'MC') {
+      const m = value.match(/(\d{1,3})\s*\/\s*100/);
+      if (m) out.metacritic = { score: Number(m[1]), source: 'Wikipedia' };
+    } else if (key === 'OC') {
+      const m = value.match(/(\d{1,3})\s*\/\s*100/);
+      if (m) out.opencritic = { score: Number(m[1]) };
+    } else if (key === 'GR') {
+      const m = value.match(/(\d{1,3}(?:\.\d+)?)\s*%/);
+      if (m) out.gamerankings = { score: Math.round(Number(m[1])) };
+    } else if (OUTLETS[key]) {
+      const sc = parseScore(value);
+      if (sc && !out.critics.some((c) => c.outlet === OUTLETS[key])) out.critics.push({ outlet: OUTLETS[key], ...sc });
+    }
+  }
+  out.critics = out.critics.slice(0, 10);
+  return out;
+}
+
+const BAD_IMAGE = /logo|cover|box|boxart|icon|map|flag|wordmark|signature|portrait|\.svg$|\.gif$|commons-logo|question_book|ambox|edit-clear|wiki/i;
+
+/** Imágenes apaisadas del artículo (capturas de pantalla) para fondo y galería. */
+async function wikiImages(lang, title) {
+  try {
+    const d = await getJson(`https://${lang}.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&redirects=1&generator=images&gimlimit=40&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=1280&titles=${encodeURIComponent(title)}`);
+    const pages = (d && d.query && d.query.pages) || [];
+    return pages
+      .map((p) => ({ title: p.title, info: p.imageinfo && p.imageinfo[0] }))
+      .filter((x) => x.info && /image\/(jpeg|png)/.test(x.info.mime) && !BAD_IMAGE.test(x.title))
+      .filter((x) => x.info.width >= 320 && x.info.width > x.info.height * 1.25)
+      .sort((a, b) => b.info.width - a.info.width)
+      .map((x) => ({ width: x.info.width, thumb: x.info.thumburl || x.info.url, full: x.info.width > 1280 ? x.info.thumburl : x.info.url }));
+  } catch {
+    return [];
+  }
+}
+
+/** Crítica + capturas desde la Wikipedia en inglés (la más completa para esto). */
+async function wikiExtras(enTitle) {
+  if (!enTitle) return null;
+  const [page, images] = await Promise.all([
+    getJson(`https://en.wikipedia.org/w/api.php?action=parse&format=json&formatversion=2&redirects=1&prop=wikitext&page=${encodeURIComponent(enTitle)}`).catch(() => null),
+    wikiImages('en', enTitle)
+  ]);
+  const reviews = page && page.parse && page.parse.wikitext ? parseReviews(page.parse.wikitext) : null;
+  return { ...(reviews || {}), images };
+}
+
 async function fromWiki(name) {
   const ent = await wikidataFind(name);
   if (!ent) {
@@ -282,12 +446,13 @@ async function fromWiki(name) {
     return {
       wikidataId: null,
       steamAppId: null,
+      enTitle: w.lang === 'en' ? w.title : await enTitleFor(w.lang, w.title),
       data: { storeName: w.title, short: shortText(w.summary.extract), about: w.summary.extract, genres: [], developers: [], publishers: [], categories: [], screenshots: [], website: w.summary.url },
       images: { cover: w.summary.image }
     };
   }
 
-  const ids = ['P136', 'P178', 'P123', 'P908', 'P852'].flatMap((p) => claimIds(ent, p));
+  const ids = ['P136', 'P178', 'P123', 'P908', 'P852', 'P400'].flatMap((p) => claimIds(ent, p));
   const labels = await wikidataLabels(ids);
   const names = (p) => claimIds(ent, p).map((id) => labels[id]).filter(Boolean);
 
@@ -316,7 +481,9 @@ async function fromWiki(name) {
   return {
     wikidataId: ent.id,
     steamAppId: claimIds(ent, 'P1733')[0] ? String(claimIds(ent, 'P1733')[0]) : null,
+    enTitle: ent.sitelinks && ent.sitelinks.enwiki ? ent.sitelinks.enwiki.title : null,
     data: {
+      platforms: names('P400').slice(0, 8),
       storeName: label(ent),
       short: shortText(extract),
       about: extract,
@@ -488,12 +655,13 @@ async function getMeta(game, opts = {}) {
   const cached = db.getInfo(game.id);
   if (cached && !opts.force && !opts.query) {
     const ttl = cached.status === 'found' ? TTL_FOUND : TTL_NOT_FOUND;
-    if (Date.now() - cached.fetched_at < ttl) return toPublic(cached);
+    const old = cached.status === 'found' && ((cached.data && cached.data.v) || 1) < META_VERSION;
+    if (!old && Date.now() - cached.fetched_at < ttl) return toPublic(cached);
   }
   if (inflight.has(game.id)) return inflight.get(game.id);
 
   const p = (async () => {
-    const query = opts.query || (cached && cached.query) || game.name;
+    const query = opts.query || (cached && cached.query) || cleanName(game.name);
     const sources = [];
     let data = {};
     let steamId = (!opts.query && game.steamAppId) || null;
@@ -516,8 +684,10 @@ async function getMeta(game, opts = {}) {
         if (gog) { sources.push('gog'); data = merge(data, gog.data); }
       }
 
-      // 3. Wikidata / Wikipedia (si sigue faltando información)
-      if (!steamId || !data.metacritic || !data.age || !data.short) {
+      // 3. Wikidata / Wikipedia: siempre, porque trae la crítica (Metacritic, OpenCritic,
+      //    IGN, GameSpot…), las plataformas y sirve igual para juegos de consola
+      let extras = null;
+      {
         wiki = await fromWiki(query).catch(() => null);
         if (wiki) {
           sources.push('wikipedia');
@@ -526,6 +696,16 @@ async function getMeta(game, opts = {}) {
             if (det) { steamId = wiki.steamAppId; data = { ...det, reviews: rev }; sources.unshift('steam'); }
           }
           data = merge(data, wiki.data);
+          extras = await wikiExtras(wiki.enTitle).catch(() => null);
+          if (extras) {
+            if (extras.metacritic && !data.metacritic) data.metacritic = extras.metacritic;
+            if (extras.opencritic) data.opencritic = extras.opencritic;
+            if (extras.gamerankings) data.gamerankings = extras.gamerankings;
+            if (extras.critics && extras.critics.length) data.critics = extras.critics;
+            if ((!data.screenshots || !data.screenshots.length) && extras.images.length) {
+              data.screenshots = extras.images.slice(0, 8).map((i) => ({ thumb: i.thumb, full: i.full }));
+            }
+          }
         }
       }
 
@@ -542,7 +722,13 @@ async function getMeta(game, opts = {}) {
       const base = (kind) => path.join(artDir, `${game.id}-${kind}`);
       const [cover, hero, logo, icon] = await Promise.all([
         want('cover') ? download([steamArt && `${steamArt}/library_600x900.jpg`, gi.cover, wi.cover, steamArt && `${steamArt}/header.jpg`], base('cover')) : null,
-        want('hero') ? download([steamArt && `${steamArt}/library_hero.jpg`, gi.hero], base('hero')) : null,
+        // fondo: arte de Steam → fondo de GOG → captura grande (Steam, GOG o Wikipedia)
+        want('hero') ? download([
+          steamArt && `${steamArt}/library_hero.jpg`,
+          gi.hero,
+          ...(data.screenshots || []).slice(0, 2).map((x) => x.full),
+          ...((extras && extras.images) || []).filter((i) => i.width >= 900).slice(0, 2).map((i) => i.full)
+        ], base('hero')) : null,
         want('logo') ? download([steamArt && `${steamArt}/logo.png`, wi.logo], base('logo')) : null,
         download([...steamIconUrls, gi.icon, wi.icon], base('icon'))
       ]);
@@ -558,7 +744,7 @@ async function getMeta(game, opts = {}) {
         steam_app_id: steamId,
         wikidata_id: wiki && wiki.wikidataId,
         gog_id: gog && gog.gogId,
-        data: found ? { ...data, appId: steamId } : null,
+        data: found ? { ...data, appId: steamId, v: META_VERSION } : null,
         cover: cover || (cached && cached.cover),
         hero: hero || (cached && cached.hero),
         logo: logo || (cached && cached.logo),
@@ -582,4 +768,4 @@ function cached(id) {
   return toPublic(db.getInfo(id));
 }
 
-module.exports = { init, getMeta, cached, stripHtml, norm, namesMatch, fromWiki, wdMetacritic };
+module.exports = { init, getMeta, cached, stripHtml, norm, namesMatch, fromWiki, wdMetacritic, parseReviews, cleanName, wikiExtras };

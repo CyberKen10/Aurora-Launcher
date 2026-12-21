@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'self'; img-src 'self' data: blob: aurora-file: https://*.gog-statics.com https://*.steamstatic.com https://steamcdn-a.akamaihd.net https://*.akamaihd.net; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:; media-src 'self' aurora-file: blob: data:;">
+        content="default-src 'self'; img-src 'self' data: blob: aurora-file: https://*.gog-statics.com https://*.steamstatic.com https://steamcdn-a.akamaihd.net https://*.akamaihd.net https://upload.wikimedia.org https://commons.wikimedia.org; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:; media-src 'self' aurora-file: blob: data:;">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Aurora Launcher</title>
   <link rel="stylesheet" href="styles.css">
@@ -65,7 +65,7 @@
           <div id="hubGenres" class="chips"></div>
         </article>
         <article class="hcard hc-rating" data-hub="rating">
-          <h4>Valoración de los jugadores</h4>
+          <h4 id="hubScoreTitle">Valoración de los jugadores</h4>
           <div class="rating-big"><span id="hubScore">—</span><div class="stars" id="hubStars"></div></div>
           <p id="hubReviews" class="muted">Sin valoraciones</p>
           <div id="hubMeta" class="mc" hidden></div>
@@ -88,6 +88,14 @@
       <div class="hub-section" id="shotsSection">
         <h3>Capturas</h3>
         <div class="hub-shots" id="hubShots"></div>
+      </div>
+
+      <div class="hub-section" id="criticsSection" hidden>
+        <h3>Lo que dice la crítica</h3>
+        <article class="hcard hc-critics" data-hub="critics">
+          <div class="critic-scores" id="criticScores"></div>
+          <div class="critics" id="hubCritics"></div>
+        </article>
       </div>
 
       <div class="hub-section">
