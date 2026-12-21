@@ -181,6 +181,46 @@ puede abrir con cualquier visor de SQLite (por ejemplo DB Browser for SQLite).
 El tiempo jugado se cuenta para los juegos que el launcher abre directamente
 (`.exe` y accesos directos); los de Steam los cuenta Steam.
 
+## Barra dentro del juego (DirectX 11 y Vulkan)
+
+Normalmente la barra rápida es una ventana que se pone encima del juego. Con
+algunos juegos eso no basta: en **pantalla completa exclusiva** Windows no deja
+ver nada encima, y otros juegos salen de pantalla completa en cuanto aparece
+otra ventana. Para esos juegos puedes **meter la barra dentro del propio juego**:
+
+1. En la biblioteca, abre las opciones del juego (botón ··· o Tab).
+2. Elige **Barra dentro del juego: activada**.
+3. Abre el juego desde Aurora y pulsa el botón central del mando.
+
+Cómo funciona:
+
+- Aurora dibuja la barra sin ventana y le pasa cada fotograma al juego por una
+  memoria compartida. Dentro del juego:
+  - **DirectX 11** (la mayoría de juegos de PC, también de Steam): Aurora carga
+    en el juego una DLL pequeña (`aurora_overlay64.dll` o `32`) que pinta la barra
+    encima de cada imagen justo antes de mostrarla, igual que hacen el overlay de
+    Steam, Discord o RivaTuner.
+  - **Vulkan**: una capa de Vulkan registrada solo para tu usuario, que solo se
+    activa en los juegos que **abre Aurora** con la opción encendida (no en los
+    que abre Steam por su cuenta).
+- El juego **no pierde el foco**, no sale de pantalla completa, no se minimiza y
+  sigue funcionando debajo. Mientras la barra está abierta el juego no recibe
+  el mando (para que no saltes ni dispares al moverte por la barra).
+- Si Aurora se cierra o se cuelga con la barra abierta, a los 3 segundos el
+  juego vuelve a la normalidad.
+- Si el juego no es DirectX 11 ni Vulkan (DirectX 12, DirectX 9, OpenGL…), o
+  no se puede, se usa la barra normal por encima.
+- **Nunca se activa en juegos con antitrampas** (Easy Anti-Cheat, BattlEye,
+  Vanguard, etc.): Aurora lo detecta en la carpeta del juego y no lo permite,
+  porque meter algo dentro de esos juegos puede suponer un baneo.
+- Si el juego se ejecuta como administrador, Aurora también tiene que ejecutarse
+  como administrador para poder meter la barra.
+- Algunos antivirus (Windows Defender incluido) pueden avisar del inyector
+  (`aurora_inject64.exe`), porque usa la misma técnica que los overlays. Todo el
+  código está en `native/overlay`.
+- Qué ha pasado en cada juego (API detectada, resolución, errores) se guarda en
+  *Ajustes → Ver registro de la barra dentro del juego*.
+
 ## Música y sonidos personalizados
 
 En *Ajustes → Música del menú*:
@@ -259,6 +299,7 @@ src/
   exeicon.js     icono grande sacado del .exe (último recurso)
   xinput.js      mando leído con XInput (funciona aunque el juego tenga el foco)
   gamectl.js     saber si un juego sigue abierto y cerrarlo
+  ingame.js      barra dentro del juego: memoria compartida, inyector, capa de Vulkan
   overlay/       barra rápida del botón central
   db.js          base de datos SQLite (biblioteca, estadísticas e información)
   config.js      configuración en %APPDATA%\Aurora Launcher\config.json
@@ -270,6 +311,11 @@ src/
     audio.js     música de fondo y sonidos (integrados o propios)
     ambient.js   fondo animado y animación de arranque
     demo.js      modo demo cuando se abre fuera de Electron
+native/
+  overlay/       barra dentro del juego (C++): DLL de DirectX 11, capa de Vulkan,
+                 inyector y bloqueo del mando; se compila con CMake en GitHub Actions
+  tests/         prueba en Windows: "juego" DirectX 11 con la barra dentro
+  third_party/   MinHook (licencia BSD 2 cláusulas)
 ```
 
 ## Notas
@@ -285,7 +331,8 @@ src/
   Juegos → Xbox Game Bar* (o usa Vista + Menú).
 - La barra rápida se ve encima de juegos en **ventana sin bordes** (lo normal
   hoy). Con pantalla completa exclusiva puede que Windows no la deje verse
-  encima: pon el juego en modo "sin bordes" (borderless).
+  encima: pon el juego en modo "sin bordes" (borderless) o activa la
+  **barra dentro del juego**.
 - Dentro de un juego el mando se lee con XInput: mandos de Xbox y compatibles.
   Los de PlayStation funcionan ahí si usas Steam Input o DS4Windows; en el
   launcher funcionan siempre.

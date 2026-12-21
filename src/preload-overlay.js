@@ -14,5 +14,7 @@ contextBridge.exposeInMainWorld('overlay', {
   getState: () => ipcRenderer.invoke('overlay-state'),
   onOpen: on('overlay-open'),
   onClose: on('overlay-close'),
-  onPad: on('overlay-pad')
+  onPad: on('overlay-pad'),
+  // (barra dentro del juego) la barra abierta ya está pintada
+  rendered: () => ipcRenderer.send('overlay-rendered')
 });

@@ -145,6 +145,10 @@
     else if (act === 'back') back();
   }
 
+  // barra dibujada dentro del juego (página sin ventana)
+  const injectMode = new URLSearchParams(location.search).get('mode') === 'inject';
+  if (injectMode) document.body.classList.add('inject', 'ingame');
+
   api.onOpen((state) => {
     const reopening = open;
     data = state;
@@ -153,9 +157,11 @@
     $('#confirm').hidden = true;
     render();
     if (!reopening) focusIdx = 0;
-    document.body.classList.toggle('ingame', !!state.inGame);
+    document.body.classList.toggle('ingame', !!state.inGame || injectMode);
     document.body.classList.add('open');
     paint();
+    // avisa cuando la barra abierta ya está en pantalla (para no enseñar un fotograma viejo)
+    if (injectMode && api.rendered) requestAnimationFrame(() => requestAnimationFrame(() => api.rendered()));
   });
 
   api.onClose(() => {

@@ -100,6 +100,17 @@ async function windowState(g) {
 }
 
 /**
+ * Procesos del juego: [{ pid, window, mem }] ordenados de más a menos memoria
+ * (el que tiene ventana y más memoria suele ser el juego de verdad, no su lanzador).
+ */
+async function processes(g) {
+  if (process.platform !== 'win32' || !canWatch(g)) return [];
+  const out = await ps(`@(${selector(g)}) | Sort-Object WorkingSet64 -Descending | ForEach-Object { "$($_.Id)|$([int]($_.MainWindowHandle -ne 0))|$($_.WorkingSet64)" }`, 10000);
+  return out.split(/\r?\n/).map((l) => l.trim().split('|')).filter((x) => x.length === 3 && Number(x[0]) > 0)
+    .map(([pid, w, mem]) => ({ pid: Number(pid), window: w === '1', mem: Number(mem) }));
+}
+
+/**
  * Cierra el juego: primero le pide que se cierre, a los 3 s lo fuerza y, si aún
  * queda algo (juegos abiertos como administrador, que Windows no deja cerrar
  * desde un programa normal), lo cierra con permisos de administrador (Windows
@@ -132,4 +143,4 @@ async function closeGame(g) {
   return Number(still.trim()) > 0 ? 'left' : 'closed';
 }
 
-module.exports = { folderFor, safeFolder, isRunning, closeGame, windowState, exeName };
+module.exports = { folderFor, safeFolder, isRunning, closeGame, windowState, exeName, processes };

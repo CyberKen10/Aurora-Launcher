@@ -648,6 +648,24 @@
   // Menú de opciones
   // ------------------------------------------------------------------
 
+  // Barra rápida dibujada dentro del juego (DirectX 11 / Vulkan) en vez de por encima
+  async function toggleInGame(g) {
+    closeMenu();
+    if (!api.setInGame) return;
+    const on = !g.inGameBar;
+    if (on) {
+      const info = await api.ingameInfo(g.id);
+      if (info.platform !== 'win32') { toast('La barra dentro del juego solo funciona en Windows'); return; }
+      if (info.antiCheat) { toast(`"${g.name}" usa ${info.antiCheat}: por seguridad la barra seguirá por encima`); return; }
+    }
+    const r = await api.setInGame(g.id, on);
+    if (!r.ok) { toast(r.message); return; }
+    g.inGameBar = r.enabled;
+    const all = state.all.find((x) => x.id === g.id);
+    if (all) all.inGameBar = r.enabled;
+    toast(on ? `Barra dentro del juego activada para "${g.name}". Se aplica la próxima vez que lo abras.` : `Barra dentro del juego desactivada para "${g.name}"`);
+  }
+
   function openMenu(g, from, customItems, title) {
     const items = customItems || [
       ['Jugar', () => { closeMenu(); if (from === 'library') launchFromLibrary(g); else launch(g); }],
@@ -658,6 +676,7 @@
       ['Buscar información…', () => searchInMenu(g)],
       ['Renombrar…', () => renameInMenu(g)],
       ['Elegir ejecutable…', () => { closeMenu(); openExeChooser(g, null, from); }],
+      [`Barra dentro del juego: ${g.inGameBar ? 'activada' : 'desactivada'}`, () => toggleInGame(g)],
       ['Abrir ubicación del archivo', () => { closeMenu(); api.openFolder(g.id); }],
       ['Ocultar de la biblioteca', async () => { closeMenu(); await api.setHidden(g.id, true); toast(`"${g.name}" ocultado`); await reload(); }]
     ];
@@ -1697,6 +1716,10 @@
   }
   $('#btnRefetchMissing').addEventListener('click', () => refetch(false));
   $('#btnRefetchAll').addEventListener('click', () => refetch(true));
+  $('#btnInGameLog').addEventListener('click', async () => {
+    const ok = api.openInGameLog ? await api.openInGameLog() : false;
+    if (!ok) toast('Todavía no hay nada en el registro');
+  });
   $('#btnMetaLog').addEventListener('click', async () => {
     const ok = api.openMetaLog ? await api.openMetaLog() : false;
     if (!ok) toast('Todavía no hay búsquedas registradas');

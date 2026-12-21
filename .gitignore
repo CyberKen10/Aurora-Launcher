@@ -3,3 +3,6 @@ dist/
 out/
 *.log
 .DS_Store
+native/bin/
+native/build*/
+native/third_party/Vulkan-Headers

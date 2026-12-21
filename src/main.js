@@ -11,6 +11,7 @@ const metadata = require('./metadata');
 const db = require('./db');
 const { extractIcon } = require('./exeicon');
 const xinput = require('./xinput');
+const ingame = require('./ingame');
 const gamectl = require('./gamectl');
 
 const WINDOWED = process.argv.includes('--windowed');
@@ -124,6 +125,7 @@ function publicGame(g) {
     hero: toMediaUrl(own.hero),
     logo: toMediaUrl(own.logo),
     hidden: !!ov.hidden,
+    inGameBar: !!ov.inGameBar,
     lastPlayed: st.last_played || 0,
     // incluye la partida en curso
     playtime: (st.playtime_ms || 0) + (current && current.id === g.id && !current.ended ? Date.now() - current.startedAt : 0),
@@ -301,6 +303,8 @@ function launchGame(original) {
 
       const child = spawn(target, args ? [args] : [], {
         cwd,
+        // barra dentro del juego: activa la capa de Vulkan de Aurora solo en este juego
+        env: inGameEnabled(game.id) ? { ...process.env, AURORA_OVERLAY: '1' } : process.env,
         detached: true,
         stdio: 'ignore',
         windowsVerbatimArguments: true,
@@ -403,6 +407,77 @@ function setCurrent(c) {
     }).catch(() => {});
   }
   startSession(c);
+  if (inGameEnabled(c.id)) attachInGame(c).catch((e) => inGameLog(`error: ${e && e.message}`));
+}
+
+// ---------- Barra dentro del juego (DirectX 11 / Vulkan) ----------
+
+function inGameEnabled(id) {
+  return ingame.supported() && !!(config.get().overrides[id] || {}).inGameBar;
+}
+
+function inGameLogFile() {
+  return path.join(dataDir(), 'barra-juego.log');
+}
+
+function inGameLog(msg) {
+  const line = `[${new Date().toLocaleString('es-ES')}] ${msg}\n`;
+  try {
+    const f = inGameLogFile();
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    if (fs.existsSync(f) && fs.statSync(f).size > 512 * 1024) fs.renameSync(f, `${f}.old`);
+    fs.appendFileSync(f, line);
+  } catch { /* sin registro */ }
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Cuando el juego abre su ventana, carga en él la DLL de la barra (DirectX 11).
+ * Si el juego es Vulkan y lo abrió Aurora, la capa ya está dentro y solo se espera
+ * a que empiece a dibujar. Nunca se hace en juegos con sistema antitrampas.
+ */
+async function attachInGame(c) {
+  const name = (games.find((g) => g.id === c.id) || {}).name || c.id;
+  if (!ingame.available()) { inGameLog(`"${name}": esta versión no trae el módulo de la barra dentro del juego`); return; }
+  const ac = ingame.antiCheat(c.folder);
+  if (ac) { inGameLog(`"${name}": tiene ${ac}; por seguridad la barra irá por encima, no dentro`); return; }
+  if (!ingame.openShm()) { inGameLog(`"${name}": no se pudo crear la memoria compartida (${ingame.shmError()})`); return; }
+  inGameLog(`"${name}": esperando a que el juego abra su ventana…`);
+  const tried = new Set();
+  const until = Date.now() + 5 * 60000;
+  while (Date.now() < until && current === c && !c.ended) {
+    await sleep(2500);
+    if (current !== c || c.ended) return;
+    const st = ingame.status();
+    if (st && st.live) {
+      inGameLog(`"${name}": barra dentro del juego lista (${st.api}, ${st.resolution || 'resolución desconocida'}, proceso ${st.pid})`);
+      return;
+    }
+    const target = (await gamectl.processes(c)).find((p) => p.window && !tried.has(p.pid));
+    if (!target) continue;
+    tried.add(target.pid);
+    await sleep(2000); // que el juego termine de preparar los gráficos
+    const st2 = ingame.status();
+    if (st2 && st2.live) continue;
+    const r = await ingame.inject(target.pid);
+    if (!r.ok) {
+      inGameLog(`"${name}": no se pudo cargar en el proceso ${target.pid}: ${r.message}`);
+      if (r.code === 3) return;
+      continue;
+    }
+    inGameLog(`"${name}": módulo cargado en el proceso ${target.pid} (${r.bits} bits)`);
+    // esperar a que dibuje o diga por qué no puede
+    for (let i = 0; i < 12 && current === c && !c.ended; i++) {
+      await sleep(1000);
+      const s3 = ingame.status();
+      if (s3 && s3.live) break;
+      if (s3 && s3.error && s3.pid === target.pid) {
+        inGameLog(`"${name}": no se puede dibujar dentro del proceso ${target.pid}: ${s3.error}. Se usará la barra por encima.`);
+        break;
+      }
+    }
+  }
 }
 
 // ---------- Barra rápida (botón central del mando) ----------
@@ -436,8 +511,112 @@ function createOverlay() {
   overlay.on('blur', () => { if (overlay && overlay.isVisible() && !overlay.webContents.isDevToolsOpened()) hideOverlay(); });
 }
 
+// Barra dibujada sin ventana para meterla dentro del juego
+let overlayOff = null;
+let overlayOffReady = null;
+let inGameShown = false;
+let inGamePendingShow = false;
+let inGameShowTimer = null;
+const NAV_KEYS = { Up: 'up', Down: 'down', Left: 'left', Right: 'right', Enter: 'confirm', Escape: 'back', Backspace: 'back' };
+
+function createOffscreenOverlay() {
+  overlayOff = new BrowserWindow({
+    width: 640,
+    height: 1080,
+    show: false,
+    frame: false,
+    transparent: false,
+    backgroundColor: '#121722',
+    skipTaskbar: true,
+    webPreferences: {
+      offscreen: true,
+      preload: path.join(__dirname, 'preload-overlay.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false
+    }
+  });
+  overlayOff.webContents.setFrameRate(60);
+  overlayOff.webContents.on('paint', (_e, _dirty, image) => {
+    if (!inGameShown) return;
+    const size = image.getSize();
+    const bmp = image.toBitmap();
+    let w = size.width;
+    let h = size.height;
+    if (bmp.length !== w * h * 4 && w && h) {
+      const k = Math.sqrt(bmp.length / (4 * w * h));
+      w = Math.round(w * k);
+      h = Math.round(h * k);
+    }
+    ingame.writeFrame(bmp, w, h);
+    if (inGamePendingShow) {
+      inGamePendingShow = false;
+      clearTimeout(inGameShowTimer);
+      ingame.setVisible(true);
+    }
+  });
+  overlayOffReady = new Promise((resolve) => overlayOff.webContents.once('did-finish-load', resolve));
+  overlayOff.loadFile(path.join(__dirname, 'overlay', 'overlay.html'), { query: { mode: 'inject' } });
+  overlayOff.on('closed', () => { overlayOff = null; inGameShown = false; });
+}
+
+/** ¿El juego actual tiene la barra dentro y está dibujando ahora mismo? */
+function inGameReady() {
+  return !!(current && !current.ended && inGameEnabled(current.id) && ingame.hooked());
+}
+
+async function showInGame() {
+  if (!overlayOff) createOffscreenOverlay();
+  // misma proporción que la barra normal, a la resolución del juego (máx. 1440 de alto)
+  const st = ingame.status() || {};
+  const [bw, bh] = String(st.resolution || '').split('x').map(Number);
+  const disp = screen.getPrimaryDisplay();
+  const gw = bw || disp.size.width * disp.scaleFactor;
+  const gh = bh || disp.size.height * disp.scaleFactor;
+  const h = Math.max(720, Math.min(1440, Math.round(gh)));
+  const w = Math.round(h * Math.min(0.6, (0.42 * gw) / gh));
+  overlayOff.setContentSize(w, h);
+  inGameShown = true;
+  inGamePendingShow = false;
+  xinput.setNavigation(true);
+  win && win.webContents.send('overlay-visible', true);
+  // también con el teclado mientras la barra está abierta
+  for (const [key, act] of Object.entries(NAV_KEYS)) {
+    try { globalShortcut.register(key, () => { if (inGameShown && overlayOff) overlayOff.webContents.send('overlay-pad', act); }); } catch { /* ocupada */ }
+  }
+  await overlayOffReady;
+  if (!inGameShown || !overlayOff) return;
+  overlayOff.webContents.send('overlay-open', overlayState());
+  // se muestra cuando la página ya ha pintado la barra abierta (ver 'overlay-rendered')
+  clearTimeout(inGameShowTimer);
+  inGameShowTimer = setTimeout(() => { if (inGameShown) { inGamePendingShow = false; ingame.setVisible(true); } }, 600);
+}
+
+function hideInGame() {
+  inGameShown = false;
+  inGamePendingShow = false;
+  clearTimeout(inGameShowTimer);
+  ingame.setVisible(false);
+  for (const key of Object.keys(NAV_KEYS)) { try { globalShortcut.unregister(key); } catch { /* nada */ } }
+  overlayOff && overlayOff.webContents.send('overlay-close');
+  xinput.setNavigation(false);
+  win && win.webContents.send('overlay-visible', false);
+}
+
+/** La página de la barra que se está usando ahora (la de dentro del juego o la ventana). */
+function overlayWC() {
+  if (inGameShown && overlayOff) return overlayOff.webContents;
+  return overlay ? overlay.webContents : null;
+}
+
+function sendOverlayState() {
+  const wc = overlayWC();
+  if (wc && overlayVisible()) wc.send('overlay-open', overlayState());
+}
+
 function overlayVisible() {
-  return !!(overlay && overlay.isVisible());
+  return inGameShown || !!(overlay && overlay.isVisible());
 }
 
 function overlayState() {
@@ -452,15 +631,22 @@ function overlayState() {
     current: cur ? { ...publicGame(cur), startedAt: current.startedAt, canClose: !!(current.folder || current.pid || current.exe) } : null,
     recent,
     nativePad: xinput.isAvailable(),
-    inGame: !overlayFromLauncher
+    inGame: !overlayFromLauncher,
+    inject: inGameShown
   };
 }
 
 function showOverlay() {
-  if (!overlay) createOverlay();
-  const display = win ? screen.getDisplayMatching(win.getBounds()) : screen.getPrimaryDisplay();
   clearTimeout(overlayHideTimer);
   overlayFromLauncher = !!(win && win.isFocused());
+  if (!overlayFromLauncher && inGameReady()) {
+    // dentro del juego: ninguna ventana, el juego ni se entera
+    showInGame();
+    checkCurrentGame();
+    return;
+  }
+  if (!overlay) createOverlay();
+  const display = win ? screen.getDisplayMatching(win.getBounds()) : screen.getPrimaryDisplay();
   // Dentro de un juego la barra ocupa solo su franja (no tapa la pantalla entera)
   // y no puede recibir el foco: así el juego nunca se entera de que está ahí.
   const b = display.bounds;
@@ -481,7 +667,10 @@ function showOverlay() {
   if (overlayFromLauncher) overlay.moveTop();
   xinput.setNavigation(true);
   win && win.webContents.send('overlay-visible', true);
+  checkCurrentGame();
+}
 
+function checkCurrentGame() {
   // el último juego se dejó de seguir pero puede seguir abierto: si es así vuelve a ser el actual
   if (!current && lastLaunch && lastLaunch.ended && process.platform === 'win32') {
     const c = lastLaunch;
@@ -492,7 +681,7 @@ function showOverlay() {
       current = c;
       startSession(c);
       c.seen = true;
-      overlay && overlay.isVisible() && overlay.webContents.send('overlay-open', overlayState());
+      sendOverlayState();
     });
   }
 
@@ -503,13 +692,14 @@ function showOverlay() {
       // (si aún no se ha visto abierto, puede que Steam lo esté arrancando)
       if (!alive && current === c && process.platform === 'win32' && (c.seen || Date.now() - c.startedAt > 5 * 60000)) {
         endSession(c, c.seen ? c.lastAlive : Date.now(), { quiet: true });
-        overlay && overlay.webContents.send('overlay-open', overlayState());
+        sendOverlayState();
       }
     });
   }
 }
 
 function hideOverlay() {
+  if (inGameShown) { hideInGame(); return; }
   if (!overlay || !overlay.isVisible()) return;
   overlay.webContents.send('overlay-close');
   xinput.setNavigation(false);
@@ -805,6 +995,50 @@ function registerIpc() {
   });
   ipcMain.handle('overlay-action', (_e, data) => overlayAction(data || {}));
   ipcMain.handle('overlay-state', () => overlayState());
+  // la página de la barra (sin ventana) ya ha pintado la barra abierta
+  ipcMain.on('overlay-rendered', (e) => {
+    if (overlayOff && e.sender === overlayOff.webContents && inGameShown) {
+      inGamePendingShow = true;
+      overlayOff.webContents.invalidate(); // fuerza un fotograma nuevo
+    }
+  });
+
+  ipcMain.handle('ingame-info', (_e, id) => {
+    const g = games.find((x) => x.id === id);
+    const dir = g ? gamectl.folderFor(g, withExeOverride(g).target, config.get().folders) : null;
+    return {
+      platform: ingame.supported() ? 'win32' : process.platform,
+      available: ingame.available(),
+      vulkan: ingame.vulkanAvailable(),
+      enabled: inGameEnabled(id),
+      antiCheat: ingame.antiCheat(dir),
+      steam: !!(g && g.type === 'steam')
+    };
+  });
+
+  ipcMain.handle('set-ingame', async (_e, id, on) => {
+    const g = games.find((x) => x.id === id);
+    if (!g) return { ok: false, message: 'Juego no encontrado' };
+    if (on) {
+      if (!ingame.supported()) return { ok: false, message: 'Solo funciona en Windows' };
+      if (!ingame.available()) return { ok: false, message: 'Esta versión no trae el módulo de la barra dentro del juego' };
+      const ac = ingame.antiCheat(gamectl.folderFor(g, withExeOverride(g).target, config.get().folders));
+      if (ac) return { ok: false, message: `Este juego usa ${ac}: meter algo dentro podría suponer un baneo` };
+    }
+    config.update((c) => {
+      c.overrides[id] = { ...(c.overrides[id] || {}) };
+      if (on) c.overrides[id].inGameBar = true; else delete c.overrides[id].inGameBar;
+    });
+    if (on) await ingame.registerVulkanLayer(dataDir()).catch(() => false);
+    inGameLog(`"${g.name}": barra dentro del juego ${on ? 'activada' : 'desactivada'}`);
+    return { ok: true, enabled: !!on };
+  });
+
+  ipcMain.handle('open-ingame-log', async () => {
+    const f = inGameLogFile();
+    if (!fs.existsSync(f)) inGameLog('Registro de la barra dentro del juego');
+    return !(await shell.openPath(f));
+  });
 
   ipcMain.handle('minimize', () => win && win.minimize());
   ipcMain.handle('quit', () => app.quit());
@@ -865,12 +1099,18 @@ app.whenReady().then(async () => {
   // Mando leído desde aquí (XInput): funciona aunque el juego tenga el foco
   xinput.events.on('action', (act) => {
     if (act === 'guide') toggleOverlay();
-    else if (overlayVisible()) overlay.webContents.send('overlay-pad', act);
+    else if (overlayVisible()) { const wc = overlayWC(); wc && wc.send('overlay-pad', act); }
   });
   xinput.start();
+
+  // capa de Vulkan registrada si algún juego tiene la barra dentro activada
+  if (ingame.supported() && Object.values(config.get().overrides || {}).some((o) => o && o.inGameBar)) {
+    ingame.registerVulkanLayer(dataDir()).catch(() => {});
+  }
 });
 
 app.on('will-quit', () => {
+  ingame.setVisible(false);
   globalShortcut.unregisterAll();
   xinput.stop();
   db.flush();

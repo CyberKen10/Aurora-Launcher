@@ -28,6 +28,31 @@ jobs:
 
       - run: npm ci
 
+      # Barra rápida dentro del juego: DLL de DirectX 11, inyector y capa de Vulkan
+      - name: Descargar las cabeceras de Vulkan
+        shell: bash
+        run: git clone --depth 1 --branch v1.3.290 https://github.com/KhronosGroup/Vulkan-Headers native/third_party/Vulkan-Headers
+
+      - name: Compilar la barra dentro del juego (64 y 32 bits)
+        shell: pwsh
+        run: |
+          cmake -S native/overlay -B native/build64 -A x64 -DAURORA_TESTS=ON
+          cmake --build native/build64 --config Release
+          cmake -S native/overlay -B native/build32 -A Win32 -DAURORA_TESTS=ON
+          cmake --build native/build32 --config Release
+          Get-ChildItem native/bin
+
+      - name: Probar la barra dentro de un juego DirectX 11
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $fail = 0
+          foreach ($t in @(@('64', 'native/build64/tests', 'flip'), @('64', 'native/build64/tests', 'bitblt'), @('32', 'native/build32/tests', 'flip'))) {
+            & ./native/tests/run-d3d11-test.ps1 -Bits $t[0] -Tests $t[1] -Mode $t[2]
+            if ($LASTEXITCODE) { $fail++ }
+          }
+          exit $fail
+
       - name: Compilar instalador y portable
         run: npx electron-builder --win --publish never
         env:

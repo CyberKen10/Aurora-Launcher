@@ -126,3 +126,20 @@ footer { display: flex; gap: 2vh; font-size: 1.4vh; color: var(--dim); }
 #confirm p { margin: 0 0 2.4vh; font-size: 2vh; }
 #confirm .row { display: flex; gap: 1.2vh; justify-content: center; }
 @keyframes pop { from { transform: scale(.9); opacity: 0; } }
+
+/* Barra dentro del juego: se dibuja en la propia imagen del juego, así que es
+   opaca, ocupa toda la ventana (que mide lo mismo que la barra) y aparece sin
+   deslizarse (en Vulkan no hay transparencias). */
+body.inject { background: #121722; }
+body.inject #shade { display: none; }
+body.inject #guide {
+  top: 0; bottom: 0; left: 0;
+  width: 100vw;
+  border-radius: 0;
+  background: linear-gradient(180deg, #161b28, #10141e);
+  backdrop-filter: none;
+  box-shadow: inset -1px 0 0 rgba(255,255,255,.08);
+  transform: none !important;
+  transition: none !important;
+}
+body.inject #confirm { background: rgba(8, 10, 16, .72); }
