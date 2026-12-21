@@ -6,6 +6,29 @@
  * Sirve para probar la interfaz sin tener Windows ni juegos instalados.
  */
 (() => {
+  const themeUrls = {};
+  function demoTheme(id) {
+    if (themeUrls[id]) return themeUrls[id];
+    const rate = 22050, secs = 4, n = rate * secs;
+    const buf = new ArrayBuffer(44 + n * 2);
+    const v = new DataView(buf);
+    const str = (o, t) => [...t].forEach((c, k) => v.setUint8(o + k, c.charCodeAt(0)));
+    str(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); str(8, 'WAVEfmt ');
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    str(36, 'data'); v.setUint32(40, n * 2, true);
+    let h = 0;
+    for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+    const root = 196 * Math.pow(2, (h % 7) / 12);
+    for (let k = 0; k < n; k++) {
+      const t = k / rate;
+      const env = Math.min(1, t * 2, (secs - t) * 2);
+      const x = Math.sin(2 * Math.PI * root * t) + 0.6 * Math.sin(2 * Math.PI * root * 1.26 * t) + 0.5 * Math.sin(2 * Math.PI * root * 1.5 * t);
+      v.setInt16(44 + k * 2, Math.round(x * env * 6000), true);
+    }
+    return (themeUrls[id] = URL.createObjectURL(new Blob([buf], { type: 'audio/wav' })));
+  }
+
   if (window.aurora) return;
 
   const palettes = [
@@ -76,7 +99,7 @@
 
   window.aurora = {
     demo: true,
-    getState: async () => ({ folders, sound: true, fullscreen: true, antiCheatCheck: true, version: 'demo' }),
+    getState: async () => ({ folders, sound: true, fullscreen: true, antiCheatCheck: true, gameThemes: true, version: 'demo' }),
     getGames: async () => (folders.length ? games : []),
     addFolder: async () => { folders = ['C:\\Juegos']; return games; },
     removeFolder: async (f) => { folders = folders.filter((x) => x !== f); return folders.length ? games : []; },
@@ -99,6 +122,11 @@
       { path: 'C:\\Juegos\\Juego\\Launcher.exe', rel: 'Launcher.exe' }] }),
     setExe: async () => true,
     pickExe: async () => null,
+    // música de cada juego: en la demo, un acorde suave distinto por juego
+    getTheme: async (id) => ({ url: demoTheme(id), source: 'demo' }),
+    pickTheme: async () => null,
+    clearTheme: async () => true,
+    setGameThemes: async (on) => on,
     ingameInfo: async () => ({ platform: 'win32', available: true, vulkan: true, enabled: false, antiCheat: null }),
     setInGame: async (id, on) => { games.find((x) => x.id === id).inGameBar = on; return { ok: true, enabled: on }; },
     openInGameLog: async () => false,
@@ -161,6 +189,14 @@
     quit: async () => {},
     onGameExited: (cb) => listeners.exited.push(cb),
     onWindowRestored: (cb) => listeners.restored.push(cb),
+    // pruebas: window.__demoCloseGame() simula "Cerrar juego" desde la barra
+    onClosingGame: (cb) => {
+      window.__demoCloseGame = (id) => {
+        cb({ id: id || (games[0] && games[0].id), name: null });
+        setTimeout(() => listeners.exited.forEach((f) => f({ id: null, closed: true })), 2500);
+      };
+    },
+    closingScreenReady: () => {},
     onWindowFocused: (cb) => listeners.focused.push(cb)
   };
 })();

@@ -41,6 +41,7 @@
 
     <section id="rowWrap" aria-label="Tus juegos">
       <div id="row" role="listbox" aria-orientation="horizontal"></div>
+      <button id="rowMore" type="button" hidden></button>
     </section>
 
     <section id="details" aria-live="polite">
@@ -179,6 +180,8 @@
     </div>
     <p class="hint small" id="musicPathLabel"></p>
     <label class="range"><span>Volumen de la música</span><input type="range" id="volMusic" min="0" max="100" step="5"></label>
+    <label class="toggle"><input type="checkbox" id="optGameThemes"><span>Música de cada juego al seleccionarlo</span></label>
+    <p class="hint small">Suena tu archivo <i>theme.mp3</i> (o <i>music</i>, <i>ost</i>, <i>tema</i>…) de la carpeta del juego; si no hay, el audio del tráiler oficial de Steam, que se descarga una vez.</p>
     <h3>Sonidos de la interfaz</h3>
     <label class="toggle"><input type="checkbox" id="optSound"><span>Sonidos al navegar y abrir juegos</span></label>
     <label class="range"><span>Volumen de los efectos</span><input type="range" id="volSfx" min="0" max="100" step="5"></label>

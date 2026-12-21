@@ -83,12 +83,22 @@ Cada cambio que se sube a `main` se compila solo y se publica en
   suaves, bajo y campanillas con eco, nunca suena igual), **tu propia música**
   (una canción o una carpeta, en aleatorio) o nada. Se apaga con un fundido al
   abrir un juego y vuelve al regresar al inicio.
+- **Música de cada juego**: al quedarte un momento en un juego suena su tema
+  (con fundido; la música del menú baja mientras tanto). Ver
+  [Música de cada juego](#música-de-cada-juego).
+- **Se ven los juegos de la izquierda**: el juego anterior al seleccionado se
+  queda asomando en el borde y debajo pone cuántos hay a la izquierda
+  (`‹ 5`); al hacer clic vuelves hacia atrás.
 - **Sonidos de interfaz** suaves con eco, cada uno **sustituible por el tuyo**.
 - **Menú de opciones** por juego: cambiar portada, cambiar fondo, renombrar,
   **elegir ejecutable**, abrir ubicación y ocultar.
 - **Pantalla de carga hasta que el juego abre**: se queda hasta que el juego
   muestra su ventana (no se ve el escritorio mientras carga). Si tarda, Esc o B
   vuelve al inicio sin cerrarlo.
+- **Pantalla "Cerrando juego"**: al cerrar el juego desde la barra lateral,
+  Aurora se pone delante con la imagen del juego y *Cerrando juego*, espera a
+  que el juego se haya cerrado del todo y sólo entonces vuelve al inicio. No se
+  ve el escritorio en ningún momento (también al cambiar de juego desde la barra).
 - **Si un juego no abre** (o se cierra nada más abrirse), sale la lista de
   ejecutables de su carpeta para elegir el bueno, o *Buscar en el equipo…*. En
   esa lista también salen los **accesos directos** del juego (`.lnk` y `.url`):
@@ -242,6 +252,29 @@ Cómo funciona:
 - Qué ha pasado en cada juego (API detectada, resolución, errores) se guarda en
   *Ajustes → Ver registro de la barra dentro del juego*.
 
+## Música de cada juego
+
+Al quedarte en un juego del inicio (menos de un segundo) suena su música
+principal en bucle; al cambiar de juego se funde con la del siguiente y, si no
+tiene, vuelve la música del menú. Se busca, por orden:
+
+1. La que elijas tú: menú **⋯ → Música del juego… → Elegir archivo de música…**
+2. Un archivo en la carpeta del juego (o en su subcarpeta `_aurora`) llamado
+   `theme`, `main theme`, `music`, `musica`, `soundtrack`, `ost`, `bso` o
+   `tema` (mp3, ogg, m4a, opus, flac, wav, webm…). Por ejemplo
+   `D:\Juegos\Hollow Knight\theme.mp3`.
+3. **El audio del tráiler oficial de Steam** del juego (el principal, en la
+   versión española si existe). Sólo se baja la pista de audio (unos 3 MB) una
+   vez y se guarda en `%APPDATA%\Aurora Launcher\Datos\temas`; después suena
+   sin internet. Funciona con los juegos de Steam y con cualquiera cuya
+   información venga de Steam.
+
+No se usa YouTube ni webs de bandas sonoras (sus condiciones no permiten
+descargarlas). En el menú del juego también puedes **buscarla otra vez** o
+dejar el juego **sin música**, y en *Ajustes → Música del menú* se desactiva
+para todos. Lo que se ha descargado (o por qué no) queda en
+`Datos\temas.log`.
+
 ## Música y sonidos personalizados
 
 En *Ajustes → Música del menú*:
@@ -317,6 +350,7 @@ src/
   main.js        proceso principal: ventana, lanzamiento de juegos, IPC
   scanner.js     detección de juegos, ejecutables, Steam y portadas
   shortcuts.js   accesos directos de cada juego para elegir con qué se abre
+  theme.js       música de cada juego (carpeta del juego o tráiler de Steam)
   metadata.js    información, portadas e iconos (Steam, GOG, Wikidata/Wikipedia)
   exeicon.js     icono grande sacado del .exe (último recurso)
   xinput.js      mando leído con XInput (funciona aunque el juego tenga el foco)
@@ -330,7 +364,7 @@ src/
     index.html   estructura de la interfaz
     styles.css   estilos y animaciones
     app.js       lógica de la interfaz, navegación y secuencia de lanzamiento
-    audio.js     música de fondo y sonidos (integrados o propios)
+    audio.js     música de fondo, música de cada juego y sonidos
     ambient.js   fondo animado y animación de arranque
     demo.js      modo demo cuando se abre fuera de Electron
 native/

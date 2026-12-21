@@ -38,6 +38,10 @@ contextBridge.exposeInMainWorld('aurora', {
   listExes: (id) => ipcRenderer.invoke('list-exes', id),
   setExe: (id, exe) => ipcRenderer.invoke('set-exe', { id, exe }),
   pickExe: (id) => ipcRenderer.invoke('pick-exe', id),
+  getTheme: (id, opts) => ipcRenderer.invoke('get-theme', id, opts),
+  pickTheme: (id) => ipcRenderer.invoke('pick-theme', id),
+  clearTheme: (id, mode) => ipcRenderer.invoke('clear-theme', id, mode),
+  setGameThemes: (on) => ipcRenderer.invoke('set-game-themes', on),
   onMetaProgress: on('meta-progress'),
   onMetaUpdated: on('meta-updated'),
   pickMusic: (kind) => ipcRenderer.invoke('pick-music', kind),
@@ -50,5 +54,7 @@ contextBridge.exposeInMainWorld('aurora', {
   toggleOverlay: () => ipcRenderer.invoke('toggle-overlay'),
   playStats: () => ipcRenderer.invoke('play-stats'),
   onOverlayVisible: on('overlay-visible'),
-  onLaunchRequest: on('launch-request')
+  onLaunchRequest: on('launch-request'),
+  onClosingGame: on('closing-game'),
+  closingScreenReady: () => ipcRenderer.send('closing-screen-ready')
 });

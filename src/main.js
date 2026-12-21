@@ -15,6 +15,7 @@ const ingame = require('./ingame');
 const gamectl = require('./gamectl');
 const winfocus = require('./winfocus');
 const { findShortcuts } = require('./shortcuts');
+const theme = require('./theme');
 
 const WINDOWED = process.argv.includes('--windowed');
 const AUDIO_EXT = ['.mp3', '.ogg', '.wav', '.m4a', '.flac', '.aac', '.opus', '.webm'];
@@ -834,17 +835,60 @@ async function overlayAction({ act, id }) {
     bringToFront();
   } else if (act === 'close') {
     hideOverlay({ toGame: false });
-    await closeCurrentGame();
-    bringToFront();
+    await closeWithScreen();
     win && win.webContents.send('game-exited', { id: null, closed: true });
+    releaseOnTop();
   } else if (act === 'launch' && id) {
     hideOverlay({ toGame: false });
     if (current && current.id === id && !current.ended) return;
     // primero se cierra el juego anterior (aunque ya no se estuviera siguiendo)
-    if (current || lastLaunch) await closeCurrentGame();
-    bringToFront();
+    if (current || lastLaunch) await closeWithScreen();
+    else bringToFront();
     win && win.webContents.send('launch-request', id);
+    releaseOnTop();
   }
+}
+
+/*
+ * Cerrar el juego sin que se vea el escritorio: Aurora se pone delante (por encima del
+ * juego) con la pantalla "Cerrando juego", cierra el juego, espera a que se haya ido de
+ * verdad y sólo entonces vuelve al inicio.
+ */
+let onTopHeld = false;
+async function closeWithScreen() {
+  const c = current || lastLaunch;
+  if (!win) { await closeCurrentGame(); return; }
+  const name = c ? ((games.find((g) => g.id === c.id) || {}).name || c.id) : null;
+  // la pantalla se prepara antes de enseñar la ventana (si no, se vería un instante lo de antes)
+  const painted = new Promise((resolve) => {
+    const t = setTimeout(resolve, 400);
+    ipcMain.once('closing-screen-ready', () => { clearTimeout(t); resolve(); });
+  });
+  win.webContents.send('closing-game', { id: c ? c.id : null, name });
+  await painted;
+  onTopHeld = true;
+  win.setAlwaysOnTop(true, 'screen-saver');
+  bringToFront();
+  const shownAt = Date.now();
+  await closeCurrentGame().catch(() => false);
+  // por si quedan procesos del juego cerrándose (guardando, etc.)
+  if (c && process.platform === 'win32') {
+    for (let i = 0; i < 20; i++) {
+      const alive = await gamectl.isRunning(c).catch(() => false);
+      if (!alive) break;
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  }
+  const left = 1400 - (Date.now() - shownAt);
+  if (left > 0) await new Promise((r) => setTimeout(r, left));
+  bringToFront();
+}
+
+function releaseOnTop() {
+  if (!onTopHeld || !win) return;
+  onTopHeld = false;
+  // un momento después, cuando el inicio ya se ha pintado
+  setTimeout(() => { if (win && !onTopHeld) { win.setAlwaysOnTop(false); win.focus(); } }, 1500);
 }
 
 // ---------- IPC ----------
@@ -852,7 +896,7 @@ async function overlayAction({ act, id }) {
 function registerIpc() {
   ipcMain.handle('get-state', async () => {
     const cfg = config.get();
-    return { folders: cfg.folders, sound: cfg.sound !== false, fullscreen: cfg.fullscreen !== false, antiCheatCheck: cfg.antiCheatCheck !== false, version: app.getVersion() };
+    return { folders: cfg.folders, sound: cfg.sound !== false, fullscreen: cfg.fullscreen !== false, antiCheatCheck: cfg.antiCheatCheck !== false, gameThemes: cfg.gameThemes !== false, version: app.getVersion() };
   });
 
   ipcMain.handle('get-games', () => refresh());
@@ -988,6 +1032,50 @@ function registerIpc() {
     const a = audioState();
     delete a.sfxFiles;
     return a;
+  });
+
+  // ---- Música de cada juego ----
+  ipcMain.handle('get-theme', async (_e, id, opts = {}) => {
+    const g = games.find((x) => x.id === id);
+    if (!g || config.get().gameThemes === false) return null;
+    const ov = config.get().overrides[id] || {};
+    if (ov.theme === false) return null;
+    const meta = metadata.cached(id);
+    const appId = g.steamAppId || (meta && meta.appId) || null;
+    const gameDir = g.dir || (g.target ? path.dirname(g.target) : null);
+    const r = await theme.getTheme({ id: g.id, dir: gameDir }, {
+      override: typeof ov.theme === 'string' ? ov.theme : null,
+      appId,
+      download: opts.download !== false,
+      log: themeLog
+    }).catch(() => null);
+    return r ? { url: toMediaUrl(r.file), source: r.source } : null;
+  });
+  ipcMain.handle('pick-theme', async (_e, id) => {
+    const g = games.find((x) => x.id === id);
+    const res = await dialog.showOpenDialog(win, {
+      title: 'Elige la música del juego',
+      defaultPath: g && (g.dir || path.dirname(g.target || '')),
+      properties: ['openFile'],
+      filters: [{ name: 'Audio', extensions: theme.EXT.map((e) => e.slice(1)) }]
+    });
+    if (res.canceled || !res.filePaths[0]) return null;
+    config.update((c) => { c.overrides[id] = { ...(c.overrides[id] || {}), theme: res.filePaths[0] }; });
+    return true;
+  });
+  // mode: 'auto' (quita la tuya y vuelve a buscar), 'off' (sin música en este juego)
+  ipcMain.handle('clear-theme', async (_e, id, mode = 'auto') => {
+    config.update((c) => {
+      const o = { ...(c.overrides[id] || {}) };
+      if (mode === 'off') o.theme = false; else delete o.theme;
+      c.overrides[id] = o;
+    });
+    if (mode !== 'off') theme.clearCache(id);
+    return true;
+  });
+  ipcMain.handle('set-game-themes', (_e, on) => {
+    config.update((c) => { c.gameThemes = !!on; });
+    return !!on;
   });
 
   ipcMain.handle('open-sounds-folder', async () => {
@@ -1223,6 +1311,10 @@ function migrateArtDir() {
   }
 }
 
+function themeLog(msg) {
+  try { fs.appendFileSync(path.join(dataDir(), 'temas.log'), `${new Date().toISOString()} ${msg}\r\n`); } catch { /* nada */ }
+}
+
 function dbFile() {
   return path.join(app.getPath('userData'), 'aurora.sqlite');
 }
@@ -1241,6 +1333,7 @@ app.whenReady().then(async () => {
     fetch: (url, opts) => net.fetch(url, opts),
     artDir: path.join(dataDir(), 'art')
   });
+  theme.init({ fetch: (url, opts) => net.fetch(url, opts), dir: path.join(dataDir(), 'temas') });
   registerIpc();
   createWindow();
 

@@ -297,6 +297,8 @@
       const on = i === state.sel;
       t.classList.toggle('sel', on);
       t.classList.toggle('before', i < state.sel);
+      // el anterior se queda asomando a la izquierda: así se ve que hay más juegos ahí
+      t.classList.toggle('peek', i === state.sel - 1);
       t.setAttribute('aria-selected', on);
       if (on) {
         const label = t.querySelector('.label');
@@ -306,7 +308,61 @@
       }
     }
     el.row.style.transform = `translateX(${-state.sel * (tilePx + gapPx)}px)`;
+    const more = $('#rowMore');
+    if (more) {
+      more.hidden = state.sel < 1;
+      more.textContent = `‹ ${state.sel}`;
+      more.title = state.sel === 1 ? '1 juego a la izquierda' : `${state.sel} juegos a la izquierda`;
+    }
     updateDetails(!immediate);
+    scheduleTheme();
+  }
+
+  // ------------------------------------------------------------------
+  // Música del juego seleccionado: suena tras quedarte un momento en él
+  // ------------------------------------------------------------------
+  let themeTimer = null;
+  let themeReq = 0;
+  function scheduleTheme(delay = 900) {
+    clearTimeout(themeTimer);
+    const g = currentGame();
+    const want = g && state.phase === 'home' && state.settings.gameThemes !== false && api.getTheme;
+    if (!want) { themeReq++; if (GameTheme.el) GameTheme.stop(700); return; }
+    if (GameTheme.isPlaying(g.id)) return;
+    if (GameTheme.el) GameTheme.stop(700);
+    const req = ++themeReq;
+    themeTimer = setTimeout(async () => {
+      const r = await api.getTheme(g.id).catch(() => null);
+      if (req !== themeReq || currentGame() !== g || state.phase !== 'home') return;
+      if (r && r.url) GameTheme.start(g.id, r.url);
+    }, delay);
+  }
+  function stopTheme(ms = 900) {
+    clearTimeout(themeTimer);
+    themeReq++;
+    if (GameTheme.el) GameTheme.stop(ms);
+  }
+
+  function themeMenu(g, from) {
+    openMenu(g, from, [
+      ['Elegir archivo de música…', async () => {
+        closeMenu();
+        if (await api.pickTheme(g.id)) { stopTheme(300); toast(`Música de "${g.name}" cambiada`); scheduleTheme(200); }
+      }],
+      ['Buscar la música automáticamente', async () => {
+        closeMenu();
+        stopTheme(300);
+        await api.clearTheme(g.id, 'auto');
+        toast(`Buscando la música de "${g.name}"…`);
+        scheduleTheme(200);
+      }],
+      ['Sin música para este juego', async () => {
+        closeMenu();
+        stopTheme(600);
+        await api.clearTheme(g.id, 'off');
+        toast(`"${g.name}" ya no tendrá música propia`);
+      }]
+    ], `Música de "${g.name}"`);
   }
 
   let bgTimer = null;
@@ -700,6 +756,7 @@
       ['Buscar información…', () => searchInMenu(g)],
       ['Renombrar…', () => renameInMenu(g)],
       ['Elegir ejecutable…', () => { closeMenu(); openExeChooser(g, null, from); }],
+      ...(api.getTheme ? [['Música del juego…', () => { closeMenu(); themeMenu(g, from); }]] : []),
       [`Barra dentro del juego: ${g.inGameBar ? 'activada' : 'desactivada'}`, () => toggleInGame(g)],
       [`Quitar el mando al juego con la barra: ${g.barFocus ? 'sí' : 'no'}`, () => toggleBarFocus(g)],
       ['Abrir ubicación del archivo', () => { closeMenu(); api.openFolder(g.id); }],
@@ -922,6 +979,7 @@
       : 'Usando los sonidos integrados.';
     $('#optFullscreen').checked = state.settings.fullscreen;
     $('#optAntiCheat').checked = state.settings.antiCheatCheck !== false;
+    $('#optGameThemes').checked = state.settings.gameThemes !== false;
     $('#antiCheatHint').hidden = state.settings.antiCheatCheck !== false;
     $('#version').textContent = `Aurora Launcher ${state.settings.version || ''}${api.demo ? ' · modo demo' : ''}`;
   }
@@ -971,6 +1029,7 @@
     setZone('row');
     Sfx.play('launch');
     Music.stop(1600);
+    stopTheme(1400);
 
     const tile = el.row.children[state.sel];
     tile?.classList.add('press', 'burst');
@@ -981,21 +1040,7 @@
     setBackground(...backgroundFor(g));
 
     // Prepara la pantalla de carga con la imagen del juego
-    el.splash.classList.remove('has-art');
-    el.splashImg.classList.remove('blurred');
-    if (a.hero) {
-      el.splashImg.style.backgroundImage = `url("${a.hero}")`;
-      el.splash.classList.add('has-art');
-    } else if (a.cover) {
-      el.splashImg.style.backgroundImage = `url("${a.cover}")`;
-      el.splashImg.classList.add('blurred');
-    } else {
-      el.splashImg.style.backgroundImage = gradientFor(g, a);
-    }
-    if (a.logo) { el.splashLogo.src = a.logo; el.splashLogo.classList.add('ok'); }
-    else { el.splashLogo.classList.remove('ok'); el.splashLogo.removeAttribute('src'); }
-    el.splashTitle.textContent = g.name;
-    $('#loaderText').textContent = 'Cargando';
+    fillSplash(g, a, 'Cargando');
 
     // 1) La interfaz se desvanece y el fondo se acerca
     await wait(180);
@@ -1057,6 +1102,45 @@
     if (api.demo) setTimeout(() => returnHome(), 2500);
   }
 
+  /** Pone la imagen, el logo y el nombre del juego en la pantalla de carga. */
+  function fillSplash(g, a, text) {
+    a = a || {};
+    el.splash.classList.remove('has-art');
+    el.splashImg.classList.remove('blurred');
+    if (a.hero) {
+      el.splashImg.style.backgroundImage = `url("${a.hero}")`;
+      el.splash.classList.add('has-art');
+    } else if (a.cover) {
+      el.splashImg.style.backgroundImage = `url("${a.cover}")`;
+      el.splashImg.classList.add('blurred');
+    } else {
+      el.splashImg.style.backgroundImage = g ? gradientFor(g, a) : '';
+    }
+    if (a.logo) { el.splashLogo.src = a.logo; el.splashLogo.classList.add('ok'); }
+    else { el.splashLogo.classList.remove('ok'); el.splashLogo.removeAttribute('src'); }
+    el.splashTitle.textContent = g ? g.name : '';
+    $('#loaderText').textContent = text;
+  }
+
+  // Cerrar el juego desde la barra: Aurora se pone delante con "Cerrando juego" y
+  // sólo vuelve al inicio cuando el juego se ha cerrado de verdad (no se ve el escritorio)
+  api.onClosingGame?.(async (info) => {
+    state.closing = true;
+    stopTheme(0);
+    const g = (info && info.id && (state.all.find((x) => x.id === info.id) || state.games.find((x) => x.id === info.id))) ||
+      (info && info.name ? { id: info.id, name: info.name } : null);
+    fillSplash(g, g ? art.get(g.id) : null, 'Cerrando juego');
+    $('#splashHint').hidden = true;
+    el.body.classList.add('launching');
+    el.splash.classList.add('show', 'closing');
+    // el fundido a negro de cuando se abrió el juego se quita poco a poco
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      el.flash.classList.remove('on');
+      api.closingScreenReady?.();
+    }));
+    if (state.phase !== 'ingame') state.phase = 'ingame';
+  });
+
   /** Algo salió mal al abrir: se vuelve al inicio y se ofrece elegir otro ejecutable. */
   async function launchFailed(g, message) {
     state.launchWaiting = null;
@@ -1100,8 +1184,12 @@
     openMenu(g, from, items, title || `¿Con qué ejecutable se abre "${g.name}"?`);
   }
 
-  async function returnHome() {
+  async function returnHome({ closed = false } = {}) {
     if (state.phase !== 'ingame') return;
+    // mientras se cierra el juego desde la barra, sólo se vuelve cuando ya está cerrado
+    if (state.closing && !closed) return;
+    state.closing = false;
+    el.splash.classList.remove('closing');
     state.phase = 'home';
     const current = currentGame();
     el.splash.classList.remove('show');
@@ -1118,13 +1206,13 @@
   api.onGameExited((info) => {
     if (info && info.error) toast(`El juego se cerró con un error: ${info.error}`);
     if (info && info.shortLived) return; // era un lanzador intermedio; el juego sigue abierto
-    returnHome();
+    returnHome({ closed: !!(info && info.closed) });
   });
   api.onWindowRestored(() => returnHome());
 
   // Cambiar de juego desde la barra rápida: vuelve al inicio y abre el elegido
   api.onLaunchRequest?.(async (id) => {
-    if (state.phase === 'ingame') await returnHome();
+    if (state.phase === 'ingame') await returnHome({ closed: true });
     for (let t = 0; t < 40 && state.phase !== 'home'; t++) await wait(100);
     const g = state.games.find((x) => x.id === id);
     if (!g || state.phase !== 'home') return;
@@ -1904,6 +1992,11 @@
     if (i === state.sel) activateSelected();
     else { state.sel = i; updateSelection(false); Sfx.play('move'); }
   });
+  $('#rowMore')?.addEventListener('click', () => {
+    if (state.phase !== 'home') return;
+    if (state.zone !== 'row') setZone('row');
+    moveSel(-1);
+  });
   el.row.addEventListener('contextmenu', (e) => {
     const t = e.target.closest('.tile');
     if (!t) return;
@@ -1942,6 +2035,11 @@
   $('#optFullscreen').addEventListener('change', (e) => {
     state.settings.fullscreen = e.target.checked;
     api.setSetting('fullscreen', e.target.checked);
+  });
+  $('#optGameThemes').addEventListener('change', async (e) => {
+    state.settings.gameThemes = e.target.checked;
+    if (api.setGameThemes) await api.setGameThemes(e.target.checked);
+    if (e.target.checked) scheduleTheme(1500); else stopTheme(600);
   });
   $('#optAntiCheat').addEventListener('change', async (e) => {
     const want = e.target.checked;

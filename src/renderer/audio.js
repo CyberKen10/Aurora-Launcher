@@ -12,7 +12,8 @@
  */
 (() => {
   let ctx = null;
-  let master, sfxBus, reverb, sfxSend, musicBus, musicFade, musicSend;
+  let master, sfxBus, reverb, sfxSend, musicBus, musicFade, musicSend, musicDuck;
+  let ducked = false;
 
   const custom = {};          // nombre -> AudioBuffer (sonidos propios)
   const opts = { sfx: true, sfxVolume: 0.7, musicVolume: 0.45 };
@@ -57,11 +58,15 @@
       musicFade.gain.value = 0;
       musicBus = ctx.createGain();
       musicBus.gain.value = opts.musicVolume;
-      musicFade.connect(musicBus);
+      // "duck": baja la música de fondo mientras suena la del juego seleccionado
+      musicDuck = ctx.createGain();
+      musicDuck.gain.value = ducked ? 0 : 1;
+      musicFade.connect(musicDuck);
+      musicDuck.connect(musicBus);
       musicBus.connect(master);
       musicSend = ctx.createGain();
       musicSend.gain.value = 0.85;
-      musicFade.connect(musicSend);
+      musicDuck.connect(musicSend);
       musicSend.connect(reverb);
     }
     if (ctx.state === 'suspended') ctx.resume();
@@ -334,7 +339,20 @@
     setVolume(v) {
       opts.musicVolume = v;
       if (musicBus) musicBus.gain.setTargetAtTime(v, ctx.currentTime, 0.1);
-      if (this.el && !this.fadeRaf) this.el.volume = v;
+      if (this.el && !this.fadeRaf) this.el.volume = ducked ? 0 : v;
+      GameTheme.setVolume(v);
+    },
+
+    /** Baja (on) o recupera la música de fondo sin pararla. */
+    setDuck(on, ms = 1200) {
+      if (ducked === !!on) return;
+      ducked = !!on;
+      if (ctx && musicDuck) {
+        musicDuck.gain.cancelScheduledValues(ctx.currentTime);
+        musicDuck.gain.setValueAtTime(musicDuck.gain.value, ctx.currentTime);
+        musicDuck.gain.linearRampToValueAtTime(ducked ? 0 : 1, ctx.currentTime + ms / 1000);
+      }
+      if (this.el && this.playing) this._fadeEl(ducked ? 0 : opts.musicVolume, ms);
     },
 
     nowPlaying() {
@@ -390,7 +408,7 @@
         if (!this.el || !this.el.src) { if (!this._loadTrack()) { this.playing = false; this.emit(); return; } }
         this.el.volume = 0;
         this.el.play().catch(() => {});
-        this._fadeEl(opts.musicVolume, fadeMs);
+        this._fadeEl(ducked ? 0 : opts.musicVolume, fadeMs);
       }
       this.emit();
     },
@@ -417,11 +435,74 @@
       this.pos = (this.pos + 1) % this.order.length;
       if (this.pos === 0) this.order.sort(() => Math.random() - 0.5);
       this._loadTrack();
-      if (this.playing) { this.el.volume = opts.musicVolume; this.el.play().catch(() => {}); }
+      if (this.playing) { this.el.volume = ducked ? 0 : opts.musicVolume; this.el.play().catch(() => {}); }
       this.emit();
     }
   };
 
+  // ------------------------------------------------------------------
+  // Música del juego seleccionado (su "main theme")
+  // ------------------------------------------------------------------
+
+  function fadeVolume(el, to, ms) {
+    if (el._fade) cancelAnimationFrame(el._fade);
+    const from = el.volume;
+    const start = performance.now();
+    return new Promise((resolve) => {
+      const step = (now) => {
+        const k = Math.min(1, (now - start) / Math.max(1, ms));
+        el.volume = Math.max(0, Math.min(1, from + (to - from) * k));
+        if (k < 1) el._fade = requestAnimationFrame(step);
+        else { el._fade = null; resolve(); }
+      };
+      el._fade = requestAnimationFrame(step);
+    });
+  }
+
+  const GameTheme = {
+    el: null,
+    id: null,
+    volume: () => Math.min(1, opts.musicVolume * 1.35),
+
+    isPlaying(id) { return !!this.el && this.id === id; },
+
+    /** Pone la música del juego `id` (con fundido) y baja la de fondo. */
+    start(id, url) {
+      if (this.isPlaying(id)) return;
+      this._drop(900);
+      const el = new Audio();
+      el.loop = true;
+      el.preload = 'auto';
+      el.volume = 0;
+      el.src = url;
+      this.el = el;
+      this.id = id;
+      el.addEventListener('playing', () => {
+        if (this.el !== el) return;
+        Music.setDuck(true, 1200);
+        fadeVolume(el, this.volume(), 1800);
+      }, { once: true });
+      el.addEventListener('error', () => { if (this.el === el) this.stop(600); });
+      el.play().catch(() => { if (this.el === el) this.stop(0); });
+    },
+
+    _drop(ms) {
+      const old = this.el;
+      this.el = null;
+      this.id = null;
+      if (old) fadeVolume(old, 0, ms).then(() => { old.pause(); old.removeAttribute('src'); old.load(); });
+    },
+
+    /** Para la música del juego y recupera la de fondo. */
+    stop(ms = 900) {
+      this._drop(ms);
+      Music.setDuck(false, ms + 300);
+    },
+
+    setVolume(v) { if (this.el && !this.el._fade) this.el.volume = Math.min(1, v * 1.35); }
+  };
+
   window.Sfx = Sfx;
   window.Music = Music;
+  window.GameTheme = GameTheme;
 })();

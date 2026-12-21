@@ -308,6 +308,38 @@ body.zone-row .tile.sel::after { opacity: 1; animation: pulse 2.6s ease-in-out i
 
 /* Los juegos que quedan a la izquierda del seleccionado salen de escena */
 #row .tile.before { opacity: 0; transform: scale(.85); pointer-events: none; }
+/* …salvo el inmediatamente anterior, que se queda asomando para indicar que hay más */
+#row .tile.before.peek {
+  opacity: .5;
+  transform: scale(.82);
+  transform-origin: right center;
+  pointer-events: auto;
+  cursor: pointer;
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, rgba(0,0,0,.35) 30%, #000 75%);
+          mask-image: linear-gradient(to right, transparent 0%, rgba(0,0,0,.35) 30%, #000 75%);
+}
+#row .tile.before.peek .label { opacity: 0; }
+#rowMore {
+  position: absolute;
+  left: calc(var(--row-left) - var(--tile) - var(--gap));
+  top: calc(var(--tile) + 1.4vh);
+  width: var(--tile);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: rgba(255,255,255,.6);
+  font-family: inherit;
+  font-size: 1.5vh;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: .04em;
+  text-align: right;
+  cursor: pointer;
+  transition: opacity .3s;
+}
+#rowMore:hover { color: #fff; }
+#rowMore[hidden] { display: block; opacity: 0; pointer-events: none; }
+body.launching #rowMore, body.empty #rowMore { opacity: 0; }
 
 .tile.lib-tile .tile-inner { background: rgba(255,255,255,.1); backdrop-filter: blur(10px); }
 .tile.lib-tile svg { width: 40%; height: 40%; fill: none; stroke: #fff; stroke-width: 1.6; }
