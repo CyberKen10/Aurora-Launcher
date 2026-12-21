@@ -466,6 +466,22 @@ body.zone-row .tile.sel::after { opacity: 1; animation: pulse 2.6s ease-in-out i
 .empty-card code { color: var(--text); }
 body.empty #rowWrap, body.empty #details, body.empty #hints { display: none; }
 
+/* Qué canción suena (música del juego) */
+#themeCredit {
+  margin-top: 1.8vh;
+  padding-left: .4vh;
+  max-width: 40vw;
+  font-size: 1.5vh;
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: opacity .6s, transform .6s var(--ease);
+}
+#themeCredit[hidden] { display: block; opacity: 0; transform: translateY(-.6vh); pointer-events: none; }
+#themeCredit b { color: rgba(255,255,255,.85); font-weight: 500; }
+body.empty #themeCredit, body.launching #themeCredit { opacity: 0; }
+
 /* ---------------- Biblioteca ---------------- */
 
 .overlay {

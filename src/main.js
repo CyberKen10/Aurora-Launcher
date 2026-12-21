@@ -1042,16 +1042,21 @@ function registerIpc() {
     const ov = config.get().overrides[id] || {};
     if (ov.theme === false) return null;
     const meta = metadata.cached(id);
-    const appId = g.steamAppId || (meta && meta.appId) || null;
     const gameDir = g.dir || (g.target ? path.dirname(g.target) : null);
+    const shown = publicGame(g).name;
+    // nombres con los que buscar su banda sonora: el que ves, el de la tienda y el limpio
+    const names = [...new Set([shown, meta && meta.storeName, metadata.cleanName(g.name)].filter(Boolean))];
     const r = await theme.getTheme({ id: g.id, dir: gameDir }, {
       override: typeof ov.theme === 'string' ? ov.theme : null,
-      appId,
+      names,
       download: opts.download !== false,
+      next: !!opts.next,
       log: themeLog,
-      step: (text) => { win && !win.isDestroyed() && win.webContents.send('meta-step', { id: g.id, name: publicGame(g).name, step: text }); }
+      step: (text) => { win && !win.isDestroyed() && win.webContents.send('meta-step', { id: g.id, name: shown, step: text }); }
     }).catch(() => null);
-    return r ? { url: toMediaUrl(r.file), source: r.source } : null;
+    if (!r) return null;
+    if (r.file) return { url: toMediaUrl(r.file), source: r.source };
+    return { url: r.url, source: 'deezer', title: r.track.title, artist: r.track.artist, album: r.track.album, link: r.track.link };
   });
   ipcMain.handle('pick-theme', async (_e, id) => {
     const g = games.find((x) => x.id === id);
@@ -1072,7 +1077,7 @@ function registerIpc() {
       if (mode === 'off') o.theme = false; else delete o.theme;
       c.overrides[id] = o;
     });
-    if (mode !== 'off') theme.clearCache(id);
+    if (mode === 'auto') theme.clearCache(id);
     return true;
   });
   ipcMain.handle('set-game-themes', (_e, on) => {

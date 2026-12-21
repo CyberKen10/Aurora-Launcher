@@ -342,19 +342,33 @@
     clearTimeout(themeTimer);
     const g = currentGame();
     const want = g && state.phase === 'home' && state.settings.gameThemes !== false && api.getTheme;
-    if (!want) { themeReq++; if (GameTheme.el) GameTheme.stop(700); return; }
+    if (!want) { themeReq++; $('#themeCredit').hidden = true; if (GameTheme.el) GameTheme.stop(700); return; }
     if (GameTheme.isPlaying(g.id)) return;
+    $('#themeCredit').hidden = true;
     if (GameTheme.el) GameTheme.stop(700);
     const req = ++themeReq;
     themeTimer = setTimeout(async () => {
       const r = await api.getTheme(g.id).catch(() => null);
       if (req !== themeReq || currentGame() !== g || state.phase !== 'home') return;
-      if (r && r.url) GameTheme.start(g.id, r.url);
+      if (r && r.url) { GameTheme.start(g.id, r.url); showThemeCredit(r); }
     }, delay);
+  }
+
+  /** "♪ Canción — Artista · Deezer" arriba a la derecha mientras suena. */
+  function showThemeCredit(r) {
+    const c = $('#themeCredit');
+    c.textContent = '';
+    if (!r || r.source !== 'deezer') { c.hidden = true; return; }
+    c.append('♪ ');
+    c.appendChild(Object.assign(document.createElement('b'), { textContent: r.title || '' }));
+    c.append(`${r.artist ? ` — ${r.artist}` : ''} · Deezer`);
+    c.title = r.album || '';
+    c.hidden = false;
   }
   function stopTheme(ms = 900) {
     clearTimeout(themeTimer);
     themeReq++;
+    $('#themeCredit').hidden = true;
     if (GameTheme.el) GameTheme.stop(ms);
   }
 
@@ -363,6 +377,17 @@
       ['Elegir archivo de música…', async () => {
         closeMenu();
         if (await api.pickTheme(g.id)) { stopTheme(300); toast(`Música de "${g.name}" cambiada`); scheduleTheme(200); }
+      }],
+      ['Probar otra canción', async () => {
+        closeMenu();
+        stopTheme(300);
+        toast(`Buscando otra canción para "${g.name}"…`);
+        const r = await api.getTheme(g.id, { next: true }).catch(() => null);
+        if (r && r.url && currentGame() === g && state.phase === 'home') {
+          GameTheme.start(g.id, r.url);
+          showThemeCredit(r);
+          toast(r.source === 'deezer' ? `Ahora suena "${r.title}"` : 'Suena tu propia música (quítala para probar otras)');
+        } else if (!r) toast(`No hay otra canción para "${g.name}"`);
       }],
       ['Buscar la música automáticamente', async () => {
         closeMenu();

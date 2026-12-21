@@ -287,17 +287,26 @@ tiene, vuelve la música del menú. Se busca, por orden:
    `theme`, `main theme`, `music`, `musica`, `soundtrack`, `ost`, `bso` o
    `tema` (mp3, ogg, m4a, opus, flac, wav, webm…). Por ejemplo
    `D:\Juegos\Hollow Knight\theme.mp3`.
-3. **El audio del tráiler oficial de Steam** del juego (el principal, en la
-   versión española si existe). Sólo se baja la pista de audio (unos 3 MB) una
-   vez y se guarda en `%APPDATA%\Aurora Launcher\Datos\temas`; después suena
-   sin internet. Funciona con los juegos de Steam y con cualquiera cuya
-   información venga de Steam.
+3. **Deezer**: el fragmento oficial de 30 segundos del tema principal, sacado
+   de la **banda sonora oficial** del juego (su buscador público, sin clave ni
+   cuenta). Aurora sólo acepta discos que se llamen como el juego más
+   *Original Soundtrack*, *OST*, *The Music of…* y descarta versiones de fans
+   (piano, lofi, metal, remix, covers…). Dentro del disco elige la pista que se
+   llama como el juego o la que se llama *Main Theme*, *Title*, *Opening* o
+   *Menu*; si no hay, la más escuchada. Ejemplos: Elden Ring → *Elden Ring*,
+   Persona 5 → *Wake Up, Get Up, Get Out There*, Red Dead Redemption 2 →
+   *American Venom*.
+   - Sólo se guarda **qué canción es** (en `Datos\temas\deezer.json`); el
+     fragmento se pide a Deezer al ponerlo, así que hace falta internet.
+   - Mientras suena, debajo de *Jugar* pone la canción, el artista y Deezer.
+   - Si un juego no tiene banda sonora oficial en Deezer, no tiene música
+     propia y sigue la del menú (se vuelve a mirar a la semana).
 
-No se usa YouTube ni webs de bandas sonoras (sus condiciones no permiten
-descargarlas). En el menú del juego también puedes **buscarla otra vez** o
-dejar el juego **sin música**, y en *Ajustes → Música del menú* se desactiva
-para todos. Lo que se ha descargado (o por qué no) queda en
-`Datos\temas.log`.
+No se usa YouTube ni webs que suben bandas sonoras sin permiso. En el menú del
+juego (**⋯ → Música del juego…**) puedes **probar otra canción** de su banda
+sonora, **elegir un archivo tuyo**, **buscarla otra vez** o dejar el juego
+**sin música**; en *Ajustes → Música del menú* se desactiva para todos. Lo que
+se ha elegido (o por qué no) queda en `Datos\temas.log`.
 
 ## Música y sonidos personalizados
 
@@ -374,7 +383,7 @@ src/
   main.js        proceso principal: ventana, lanzamiento de juegos, IPC
   scanner.js     detección de juegos, ejecutables, Steam y portadas
   shortcuts.js   accesos directos de cada juego para elegir con qué se abre
-  theme.js       música de cada juego (carpeta del juego o tráiler de Steam)
+  theme.js       música de cada juego (carpeta del juego o Deezer)
   metadata.js    información, portadas e iconos (Steam, GOG, Wikidata/Wikipedia)
   exeicon.js     icono grande sacado del .exe (último recurso)
   xinput.js      mando leído con XInput (funciona aunque el juego tenga el foco)

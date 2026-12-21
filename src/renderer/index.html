@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'self'; img-src 'self' data: blob: aurora-file: https://*.gog-statics.com https://*.steamstatic.com https://steamcdn-a.akamaihd.net https://*.akamaihd.net https://store-images.s-microsoft.com https://upload.wikimedia.org https://commons.wikimedia.org; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:; media-src 'self' aurora-file: blob: data:;">
+        content="default-src 'self'; img-src 'self' data: blob: aurora-file: https://*.gog-statics.com https://*.steamstatic.com https://steamcdn-a.akamaihd.net https://*.akamaihd.net https://store-images.s-microsoft.com https://upload.wikimedia.org https://commons.wikimedia.org; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:; media-src 'self' aurora-file: blob: data: https://*.dzcdn.net;">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Aurora Launcher</title>
   <link rel="stylesheet" href="styles.css">
@@ -55,6 +55,7 @@
           <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>
         </button>
       </div>
+      <div id="themeCredit" aria-live="polite" hidden></div>
     </section>
 
     <!-- Información del juego (se ve al bajar desde "Jugar") -->
@@ -180,7 +181,7 @@
     <p class="hint small" id="musicPathLabel"></p>
     <label class="range"><span>Volumen de la música</span><input type="range" id="volMusic" min="0" max="100" step="5"></label>
     <label class="toggle"><input type="checkbox" id="optGameThemes"><span>Música de cada juego al seleccionarlo</span></label>
-    <p class="hint small">Suena tu archivo <i>theme.mp3</i> (o <i>music</i>, <i>ost</i>, <i>tema</i>…) de la carpeta del juego; si no hay, el audio del tráiler oficial de Steam, que se descarga una vez.</p>
+    <p class="hint small">Suena tu archivo <i>theme.mp3</i> (o <i>music</i>, <i>ost</i>, <i>tema</i>…) de la carpeta del juego; si no hay, el fragmento oficial de 30 segundos del tema principal en Deezer, sacado de la banda sonora oficial del juego (necesita internet).</p>
     <h3>Sonidos de la interfaz</h3>
     <label class="toggle"><input type="checkbox" id="optSound"><span>Sonidos al navegar y abrir juegos</span></label>
     <label class="range"><span>Volumen de los efectos</span><input type="range" id="volSfx" min="0" max="100" step="5"></label>
