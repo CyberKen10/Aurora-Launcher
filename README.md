@@ -105,6 +105,8 @@ Añade una o varias carpetas en *Ajustes → Añadir carpeta*. Reconoce:
 1. **Carpetas de juegos**: cada subcarpeta con un `.exe` dentro es un juego.
    Elige el ejecutable con más pinta de ser el juego (descarta desinstaladores,
    redistribuibles, crash handlers, anti-cheat…).
+   Si una subcarpeta no tiene `.exe` pero sí un **acceso directo** (`.lnk` o
+   `.url`), ese acceso cuenta como el ejecutable del juego y se añade igual.
 2. **Accesos directos** (`.lnk`) y **accesos de Internet** (`.url`, como los
    que crean Steam y Epic en el escritorio) sueltos en la carpeta.
 3. **Bibliotecas de Steam**: elige `…\Steam\steamapps\common` (o `steamapps`).

@@ -107,6 +107,65 @@ async function findBestExe(gameDir, folderName) {
   return best && best.score > -60 ? best.full : null;
 }
 
+// accesos directos que nunca son el juego
+const SHORTCUT_SKIP = /uninstall|desinstal|unins\d|readme|l[eé]eme|manual|website|web site|support|soporte|soundtrack|eula|license|licencia|config|settings|redist|vcredist|directx|faq|help|ayuda/i;
+
+/**
+ * Carpeta de juego sin .exe: busca un acceso directo (.lnk o .url) que lo abra
+ * (en la carpeta o una subcarpeta). Prefiere el que se llama como la carpeta.
+ */
+async function findBestShortcut(dir, folderName) {
+  const want = norm(folderName);
+  const found = [];
+  async function walk(d, depth) {
+    for (const e of await readdirSafe(d)) {
+      const full = path.join(d, e.name);
+      if (e.isDirectory()) {
+        if (depth < 1 && !DIR_BLACKLIST.test(e.name)) await walk(full, depth + 1);
+      } else if (e.isFile() && /\.(lnk|url)$/i.test(e.name) && !SHORTCUT_SKIP.test(e.name)) {
+        const n = norm(e.name);
+        let score = -depth * 10;
+        if (n === want) score += 30;
+        else if (want && n.length > 2 && (n.includes(want) || want.includes(n))) score += 15;
+        if (/launcher/i.test(e.name)) score -= 3;
+        found.push({ full, score });
+      }
+    }
+  }
+  await walk(dir, 0);
+  found.sort((a, b) => b.score - a.score);
+  return found.length ? found[0].full : null;
+}
+
+/** Juego que se abre con un acceso directo de su carpeta. */
+async function shortcutGame(link, dir, root, lib, name) {
+  const ext = path.extname(link).toLowerCase();
+  const art = await findArt(dir);
+  const game = {
+    id: idFor(dir),
+    name,
+    type: ext.slice(1),
+    target: link,
+    dir,
+    cwd: dir,
+    iconPath: link,
+    cover: lib.cover || art.cover,
+    hero: lib.hero || art.hero,
+    logo: lib.logo || art.logo,
+    source: root
+  };
+  if (ext === '.url') {
+    try {
+      const ini = parseIni(await fsp.readFile(link, 'utf8'));
+      game.url = ini.url || null;
+      const m = game.url && game.url.match(/^steam:\/\/rungameid\/(\d+)/i);
+      if (m) { game.type = 'steam'; game.steamAppId = m[1]; }
+      if (ini.iconfile && fs.existsSync(ini.iconfile)) game.iconPath = ini.iconfile;
+    } catch { /* ignorar */ }
+  }
+  return game;
+}
+
 /** Busca imágenes con nombres conocidos dentro de una carpeta (nivel 0 y 1). */
 async function findArt(dir) {
   const art = { cover: null, hero: null, logo: null };
@@ -247,7 +306,12 @@ async function scanFolder(root) {
     if (e.isDirectory()) {
       if (/^(covers|_covers|portadas)$/i.test(e.name)) continue;
       const exe = await findBestExe(full, e.name);
-      if (!exe) continue;
+      if (!exe) {
+        // carpeta sin .exe pero con un acceso directo al juego: ese acceso es el "ejecutable"
+        const link = await findBestShortcut(full, e.name);
+        if (link) results.push(await shortcutGame(link, full, root, coverFor(e.name), prettyName(e.name)));
+        continue;
+      }
       const art = await findArt(full);
       const lib = coverFor(e.name);
       results.push({
