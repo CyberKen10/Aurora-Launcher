@@ -901,7 +901,8 @@ async function getMeta(game, opts = {}) {
         steam_app_id: steamId,
         wikidata_id: wiki && wiki.wikidataId,
         gog_id: gog && gog.gogId,
-        data: found ? { ...data, appId: steamId, v: META_VERSION } : null,
+        // tras "Buscar información…" las imágenes de internet mandan sobre las de la carpeta
+        data: found ? { ...data, appId: steamId, v: META_VERSION, preferMeta: !!opts.query || !!(cached && cached.data && cached.data.preferMeta) } : null,
         cover: cover || (cached && cached.cover),
         hero: hero || (cached && cached.hero),
         logo: logo || (cached && cached.logo),

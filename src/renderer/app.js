@@ -710,8 +710,17 @@
       toast('Buscando información…');
       const data = await api.getMeta(g.id, { query: q, force: true }).catch(() => null);
       state.meta.set(g.id, normMeta(data));
-      applyMetaArt(g, data, true);
-      if (currentGame() === g) renderMeta(g);
+      // las imágenes encontradas sustituyen a las de la carpeta del juego: se recarga
+      // el juego tal como lo devuelve ahora el launcher y se vuelve a pintar
+      if (data && !api.demo) {
+        art.delete(g.id);
+        bgKey = null;
+        await reload(g.id);
+      } else {
+        applyMetaArt(g, data, true);
+      }
+      const cur = currentGame();
+      if (cur && cur.id === g.id) renderMeta(cur);
       toast(data ? `Información encontrada: ${data.storeName || g.name}` : 'No se encontró ese juego en la tienda');
     });
   }

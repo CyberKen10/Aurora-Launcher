@@ -106,6 +106,10 @@ Para cada juego, el launcher busca (en este orden):
 | Dentro de la carpeta del juego (o su subcarpeta `artwork`) | `cover.jpg`, `poster.jpg`, `boxart.jpg`, `portada.jpg` | `hero.jpg`, `fondo.jpg`, `keyart.jpg`, `fanart.jpg` | `clearlogo.png` |
 | Junto a un acceso directo | `Juego.jpg` | `Juego-hero.jpg` | `Juego-logo.png` |
 
+Si usas **⋯ → Buscar información…**, las imágenes que encuentre en internet
+pasan por delante de las de la carpeta del juego. Las que eliges tú desde el
+menú (*Cambiar portada*, *Cambiar imagen de fondo*) mandan siempre.
+
 También puedes elegir la imagen desde el menú **⋯** del juego. Si no hay
 imagen, usa el icono del `.exe` sobre un degradado con su color dominante.
 

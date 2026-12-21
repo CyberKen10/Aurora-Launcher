@@ -110,15 +110,16 @@ function publicMeta(m) {
 function publicGame(g) {
   const ov = config.get().overrides[g.id] || {};
   const st = db.stats(g.id);
+  const own = ownArt(g);
   const meta = publicMeta(metadata.cached(g.id));
   return {
     id: g.id,
     name: ov.name || g.name,
     type: g.type,
     steamAppId: g.steamAppId || null,
-    cover: toMediaUrl(ov.cover || g.cover),
-    hero: toMediaUrl(ov.hero || g.hero),
-    logo: toMediaUrl(g.logo),
+    cover: toMediaUrl(own.cover),
+    hero: toMediaUrl(own.hero),
+    logo: toMediaUrl(own.logo),
     hidden: !!ov.hidden,
     lastPlayed: st.last_played || 0,
     // incluye la partida en curso
@@ -202,9 +203,23 @@ function migrateConfigStats() {
   db.setMeta('migrated_config_stats', Date.now());
 }
 
-function gameForMeta(g) {
+/**
+ * Imágenes "propias" que no hace falta descargar. Las que eliges en el menú
+ * (Cambiar portada / fondo) siempre mandan. Las encontradas en la carpeta del
+ * juego dejan de contar si usaste "Buscar información…": ahí mandan las de internet.
+ */
+function ownArt(g) {
   const ov = config.get().overrides[g.id] || {};
-  return { ...g, name: ov.name || g.name, cover: ov.cover || g.cover, hero: ov.hero || g.hero };
+  const cached = metadata.cached(g.id);
+  const preferNet = !!(cached && cached.preferMeta);
+  const pick = (kind) => ov[kind] || (preferNet && cached.images[kind] ? null : g[kind]) || null;
+  return { cover: pick('cover'), hero: pick('hero'), logo: preferNet && cached.images.logo ? null : g.logo || null };
+}
+
+function gameForMeta(g, { search = false } = {}) {
+  const ov = config.get().overrides[g.id] || {};
+  if (search) return { ...g, name: ov.name || g.name, cover: ov.cover || null, hero: ov.hero || null, logo: null };
+  return { ...g, name: ov.name || g.name, ...ownArt(g) };
 }
 
 function bringToFront() {
@@ -570,7 +585,7 @@ function registerIpc() {
   ipcMain.handle('get-meta', async (_e, { id, query, force }) => {
     const g = games.find((x) => x.id === id);
     if (!g) return null;
-    return publicMeta(await metadata.getMeta(gameForMeta(g), { query, force }));
+    return publicMeta(await metadata.getMeta(gameForMeta(g, { search: !!query }), { query, force }));
   });
 
   ipcMain.handle('rate-game', (_e, { id, rating }) => {
