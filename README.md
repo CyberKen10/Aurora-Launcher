@@ -90,7 +90,10 @@ Cada cambio que se sube a `main` se compila solo y se publica en
   muestra su ventana (no se ve el escritorio mientras carga). Si tarda, Esc o B
   vuelve al inicio sin cerrarlo.
 - **Si un juego no abre** (o se cierra nada más abrirse), sale la lista de
-  ejecutables de su carpeta para elegir el bueno, o *Buscar en el equipo…*. Si
+  ejecutables de su carpeta para elegir el bueno, o *Buscar en el equipo…*. En
+  esa lista también salen los **accesos directos** del juego (`.lnk` y `.url`):
+  los de su carpeta y los del Escritorio y el menú Inicio que apuntan al juego,
+  abren su juego de Steam o se llaman como él. Si
   Windows no deja abrirlo directamente (p. ej. necesita administrador), se abre
   como al hacer doble clic.
 
@@ -310,6 +313,7 @@ en `shell:startup`.
 src/
   main.js        proceso principal: ventana, lanzamiento de juegos, IPC
   scanner.js     detección de juegos, ejecutables, Steam y portadas
+  shortcuts.js   accesos directos de cada juego para elegir con qué se abre
   metadata.js    información, portadas e iconos (Steam, GOG, Wikidata/Wikipedia)
   exeicon.js     icono grande sacado del .exe (último recurso)
   xinput.js      mando leído con XInput (funciona aunque el juego tenga el foco)

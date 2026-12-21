@@ -322,4 +322,4 @@ async function scanLibrary(folders) {
   return all;
 }
 
-module.exports = { scanLibrary, findBestExe, listExes, parseAcf, norm };
+module.exports = { scanLibrary, findBestExe, listExes, parseAcf, parseIni, norm };

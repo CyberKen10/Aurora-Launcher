@@ -14,6 +14,7 @@ const xinput = require('./xinput');
 const ingame = require('./ingame');
 const gamectl = require('./gamectl');
 const winfocus = require('./winfocus');
+const { findShortcuts } = require('./shortcuts');
 
 const WINDOWED = process.argv.includes('--windowed');
 const AUDIO_EXT = ['.mp3', '.ogg', '.wav', '.m4a', '.flac', '.aac', '.opus', '.webm'];
@@ -253,7 +254,9 @@ function withExeOverride(game) {
   const ext = path.extname(exe).toLowerCase();
   return {
     ...game,
-    type: ext === '.lnk' ? 'lnk' : 'exe',
+    // .url (accesos de Internet, p. ej. de Steam o Epic): los abre Windows
+    type: ext === '.lnk' ? 'lnk' : ext === '.url' ? 'url' : 'exe',
+    url: null,
     target: exe,
     cwd: path.dirname(exe),
     args: '',
@@ -1038,13 +1041,24 @@ function registerIpc() {
     if (!g) return { list: [], current: null };
     const dir = g.dir || (g.target && fs.existsSync(g.target) && fs.statSync(g.target).isFile() ? path.dirname(g.target) : g.target);
     const list = dir && fs.existsSync(dir) ? (await listExes(dir, path.basename(dir))).slice(0, 12) : [];
+    // también los accesos directos del juego (carpeta, Escritorio y menú Inicio)
+    const name = (config.get().overrides[id] || {}).name || g.name;
+    const links = await findShortcuts({ dir: dir && fs.existsSync(dir) ? dir : null, name, steamAppId: g.steamAppId },
+      { readLink: process.platform === 'win32' ? (f) => shell.readShortcutLink(f) : null, desktopDir: app.getPath('desktop') })
+      .catch(() => []);
     const ov = config.get().overrides[id] || {};
     const current = ov.exe || (g.type === 'steam' ? null : g.target);
+    const items = list.map((x) => ({ path: x.full, rel: path.relative(dir, x.full), size: 0, kind: 'exe' }));
+    const seen = new Set(items.map((x) => x.path.toLowerCase()));
+    // el acceso directo con el que ya se abre el juego no se repite
+    if (g.target) seen.add(String(g.target).toLowerCase());
+    const shortcutItems = links.filter((l) => !seen.has(l.path.toLowerCase()) || (current && l.path.toLowerCase() === current.toLowerCase()))
+      .map((l) => ({ path: l.path, rel: l.label, size: 0, kind: 'shortcut' }));
     return {
       steam: g.type === 'steam',
       current,
       custom: !!ov.exe,
-      list: list.map((x) => ({ path: x.full, rel: path.relative(dir, x.full), size: 0 }))
+      list: [...items.slice(0, 1), ...shortcutItems, ...items.slice(1)]
     };
   });
   ipcMain.handle('set-exe', (_e, { id, exe }) => {
@@ -1060,7 +1074,7 @@ function registerIpc() {
       title: 'Elige el ejecutable del juego',
       defaultPath: g && (g.dir || path.dirname(g.target || '')),
       properties: ['openFile'],
-      filters: [{ name: 'Ejecutables y accesos directos', extensions: ['exe', 'lnk', 'bat', 'cmd'] }]
+      filters: [{ name: 'Ejecutables y accesos directos', extensions: ['exe', 'lnk', 'url', 'bat', 'cmd'] }]
     });
     if (res.canceled || !res.filePaths[0]) return null;
     const exe = res.filePaths[0];
