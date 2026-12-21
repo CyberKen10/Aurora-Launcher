@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'self'; img-src 'self' data: blob: aurora-file: https://*.steamstatic.com https://steamcdn-a.akamaihd.net https://*.akamaihd.net; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:; media-src 'self' aurora-file: blob: data:;">
+        content="default-src 'self'; img-src 'self' data: blob: aurora-file: https://*.gog-statics.com https://*.steamstatic.com https://steamcdn-a.akamaihd.net https://*.akamaihd.net; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:; media-src 'self' aurora-file: blob: data:;">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Aurora Launcher</title>
   <link rel="stylesheet" href="styles.css">
@@ -148,12 +148,11 @@
     </div>
     <h3>Información de los juegos</h3>
     <p class="hint small" id="dbStatsLabel"></p>
-    <button class="btn-row" id="btnSgdbKey">Clave de SteamGridDB <b>Sin configurar</b></button>
     <div class="sheet-buttons">
       <button class="btn-pill" id="btnRefetchMissing">Buscar información que falta</button>
       <button class="btn-pill" id="btnRefetchAll">Actualizar todo</button>
     </div>
-    <p class="hint small">La clave es gratuita: créate una cuenta en steamgriddb.com y cópiala desde Preferencias → API.</p>
+    <p class="hint small">Portadas, iconos, descripciones y notas se descargan gratis de Steam, GOG y Wikipedia, sin claves.</p>
     <h3>Música del menú</h3>
     <button class="btn-row" id="btnMusicMode">Música de fondo <b id="musicModeLabel">Ambiente Aurora</b></button>
     <div class="sheet-buttons">

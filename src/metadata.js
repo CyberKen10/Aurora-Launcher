@@ -8,8 +8,10 @@
  *  2. Wikidata + Wikipedia (descripción en español o inglés, desarrollador, editor, fecha,
  *     géneros, PEGI/ESRB, nota de Metacritic, portada y logo). Sirve para juegos que no
  *     están en Steam. Si Wikidata conoce su AppID de Steam, se usa también Steam.
- *  3. SteamGridDB (opcional, con clave gratuita): portada, fondo, logo e icono de casi
- *     cualquier juego.
+ *  3. GOG (catálogo público, sin clave): portada, fondo, icono, descripción, géneros,
+ *     desarrollador, fecha y valoración de juegos que no están en Steam.
+ *  Iconos: Steam (icono oficial .ico en alta resolución) → GOG → Wikidata.
+ *  Ninguna fuente necesita clave ni registro.
  *
  * Todo se guarda en la base de datos (db.js) y las imágenes se descargan a
  * %APPDATA%\Aurora Launcher\cache\art, así que después funciona sin internet.
@@ -26,7 +28,10 @@ const TTL_NOT_FOUND = 3 * 24 * 3600 * 1000;
 const STORE = 'https://store.steampowered.com';
 const STEAM_CDN = 'https://cdn.cloudflare.steamstatic.com/steam/apps';
 const WIKIDATA = 'https://www.wikidata.org/w/api.php';
-const SGDB = 'https://www.steamgriddb.com/api/v2';
+const STEAM_ICONS = 'https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps';
+const GOG_EMBED = 'https://embed.gog.com';
+const GOG_API = 'https://api.gog.com';
+const GOG_CATALOG = 'https://catalog.gog.com/v1/catalog';
 const UA = 'AuroraLauncher/0.3 (game launcher; Electron)';
 const METACRITIC_QID = 'Q150248';
 const VIDEO_GAME_QIDS = new Set(['Q7889', 'Q21125433', 'Q4393107', 'Q209163', 'Q64170203', 'Q865493', 'Q16070115']);
@@ -40,14 +45,12 @@ const MONTHS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sept', 
 
 let fetchImpl = null;
 let artDir = null;
-let getSgdbKey = () => null;
 const inflight = new Map();
 let okRequests = 0; // para distinguir "no existe" de "no hay internet"
 
-function init({ fetch, artDir: dir, sgdbKey }) {
+function init({ fetch, artDir: dir }) {
   fetchImpl = fetch;
   artDir = dir;
-  if (sgdbKey) getSgdbKey = sgdbKey;
 }
 
 // ------------------------------------------------------------------
@@ -329,49 +332,99 @@ async function fromWiki(name) {
     },
     images: {
       cover: (summary && summary.image) || commons(p18, 900),
-      logo: commons(p154, 900)
+      logo: commons(p154, 900),
+      icon: commons(claimIds(ent, 'P2910')[0], 256)
     }
   };
 }
 
 // ------------------------------------------------------------------
-// 3. SteamGridDB (opcional)
+// Icono oficial de Steam (alta resolución, sin clave)
 // ------------------------------------------------------------------
 
-async function fromSgdb(name, steamAppId) {
-  const key = getSgdbKey();
-  if (!key) return null;
-  const h = { Authorization: `Bearer ${key}` };
-  let gameId = null;
-  if (steamAppId) {
+async function steamIcons(appId) {
+  const urls = [];
+  // api.steamcmd.net expone la información pública de las apps de Steam (incluye el .ico del cliente)
+  try {
+    const d = await getJson(`https://api.steamcmd.net/v1/info/${appId}`);
+    const common = d && d.data && d.data[appId] && d.data[appId].common;
+    if (common && common.clienticon) urls.push(`${STEAM_ICONS}/${appId}/${common.clienticon}.ico`);
+    if (common && common.icon) urls.push(`${STEAM_ICONS}/${appId}/${common.icon}.jpg`);
+  } catch { /* se prueba la API de Steam */ }
+  if (!urls.length) {
     try {
-      const d = await getJson(`${SGDB}/games/steam/${steamAppId}`, h);
-      gameId = d && d.data && d.data.id;
-    } catch { /* se busca por nombre */ }
+      const d = await getJson(`https://api.steampowered.com/ICommunityService/GetApps/v1/?appids%5B0%5D=${appId}`);
+      const app = d && d.response && d.response.apps && d.response.apps[0];
+      if (app && app.icon) urls.push(`${STEAM_ICONS}/${appId}/${app.icon}.jpg`);
+    } catch { /* sin icono */ }
   }
-  if (!gameId) {
-    const d = await getJson(`${SGDB}/search/autocomplete/${encodeURIComponent(name)}`, h);
-    const list = (d && d.data) || [];
-    const hit = list.find((g) => norm(g.name) === norm(name)) || list.find((g) => namesMatch(g.name, name));
-    gameId = hit && hit.id;
-  }
-  if (!gameId) return null;
-  const first = async (url) => {
+  return urls;
+}
+
+// ------------------------------------------------------------------
+// 3. GOG (catálogo público, sin clave)
+// ------------------------------------------------------------------
+
+const httpsUrl = (u) => (!u ? null : u.startsWith('//') ? `https:${u}` : u);
+
+async function fromGog(name) {
+  let id = null;
+  let product = null;
+  // Catálogo: portada vertical, géneros, desarrolladores y valoración
+  try {
+    const d = await getJson(`${GOG_CATALOG}?limit=10&order=desc:score&productType=in:game,pack&locale=es-ES&countryCode=ES&currencyCode=EUR&query=like:${encodeURIComponent(name)}`);
+    const list = (d && d.products) || [];
+    product = list.find((p) => norm(p.title) === norm(name)) || list.find((p) => namesMatch(p.title, name)) || null;
+    if (product) id = String(product.id);
+  } catch { /* se prueba el buscador clásico */ }
+  let embedImage = null;
+  if (!id) {
     try {
-      const d = await getJson(url, h);
-      return (d && d.data && d.data[0] && d.data[0].url) || null;
-    } catch {
-      return null;
+      const d = await getJson(`${GOG_EMBED}/games/ajax/filtered?mediaType=game&search=${encodeURIComponent(name)}`);
+      const list = (d && d.products) || [];
+      const hit = list.find((p) => norm(p.title) === norm(name)) || list.find((p) => namesMatch(p.title, name));
+      if (hit) { id = String(hit.id); embedImage = hit.image ? `${httpsUrl(hit.image)}_392.jpg` : null; }
+    } catch { /* nada */ }
+  }
+  if (!id) return null;
+
+  let det = null;
+  try {
+    det = await getJson(`${GOG_API}/products/${id}?expand=description,screenshots&locale=es-ES`);
+  } catch { /* solo lo del catálogo */ }
+  const images = (det && det.images) || {};
+  const desc = (det && det.description) || {};
+  const about = stripHtml(desc.full || desc.lead || '', 3000);
+  const rating = product && Number(product.reviewsRating);
+  const genres = product && Array.isArray(product.genres) ? product.genres.map((g) => (typeof g === 'string' ? g : g.name)).filter(Boolean) : [];
+  const releaseRaw = (product && product.releaseDate) || (det && det.release_date) || null;
+  const rm = releaseRaw && String(releaseRaw).match(/(\d{4})[.-](\d{2})[.-](\d{2})/);
+
+  return {
+    gogId: id,
+    data: {
+      storeName: (product && product.title) || (det && det.title) || null,
+      short: shortText(stripHtml(desc.lead || '', 800) || about),
+      about,
+      genres: genres.slice(0, 5),
+      categories: [],
+      releaseDate: rm ? `${Number(rm[3])} ${MONTHS[Number(rm[2]) - 1]} ${rm[1]}` : null,
+      developers: (product && product.developers) || [],
+      publishers: (product && product.publishers) || [],
+      // GOG puntúa de 0 a 50 (estrellas × 10)
+      reviews: rating > 0 ? { score: 0, label: 'Valoración en GOG', percent: Math.round(rating * 2), total: 0, positive: 0, source: 'GOG' } : null,
+      screenshots: ((det && det.screenshots) || []).slice(0, 10).map((sh) => {
+        const url = httpsUrl(String(sh.formatter_template_url || '').replace('_{formatter}', ''));
+        return url ? { thumb: url, full: url } : null;
+      }).filter(Boolean),
+      website: `https://www.gog.com/game/${(det && det.slug) || id}`
+    },
+    images: {
+      cover: httpsUrl(product && product.coverVertical) || embedImage || httpsUrl(product && product.coverHorizontal),
+      hero: httpsUrl(images.background),
+      icon: httpsUrl(images.icon || images.sidebarIcon2x || images.sidebarIcon)
     }
   };
-  const [square, tall, hero, logo, icon] = await Promise.all([
-    first(`${SGDB}/grids/game/${gameId}?dimensions=1024x1024,512x512&types=static&nsfw=false`),
-    first(`${SGDB}/grids/game/${gameId}?dimensions=600x900&types=static&nsfw=false`),
-    first(`${SGDB}/heroes/game/${gameId}?types=static&nsfw=false`),
-    first(`${SGDB}/logos/game/${gameId}?types=static&nsfw=false`),
-    first(`${SGDB}/icons/game/${gameId}?types=static&nsfw=false`)
-  ]);
-  return { sgdbId: String(gameId), images: { cover: square || tall, hero, logo, icon } };
 }
 
 // ------------------------------------------------------------------
@@ -384,8 +437,13 @@ async function download(urls, base) {
   for (const url of urls.filter(Boolean)) {
     try {
       const res = await request(url);
-      const type = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
-      if (!type.startsWith('image/')) continue;
+      let type = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      // algunos CDN sirven los .ico como binario genérico
+      if (!type.startsWith('image/')) {
+        const ext = (url.match(/\.(ico|png|jpe?g|webp)(?:\?|$)/i) || [])[1];
+        if (!ext) continue;
+        type = { ico: 'image/x-icon', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp' }[ext.toLowerCase()];
+      }
       const buf = Buffer.from(await res.arrayBuffer());
       if (buf.length < 512 || buf.length > 20 * 1024 * 1024) continue;
       fs.mkdirSync(artDir, { recursive: true });
@@ -451,7 +509,14 @@ async function getMeta(game, opts = {}) {
         else steamId = null;
       }
 
-      // 2. Wikidata / Wikipedia (si Steam no tiene el juego o le faltan datos)
+      // 2. GOG (si Steam no lo tiene)
+      let gog = null;
+      if (!steamId) {
+        gog = await fromGog(query).catch(() => null);
+        if (gog) { sources.push('gog'); data = merge(data, gog.data); }
+      }
+
+      // 3. Wikidata / Wikipedia (si sigue faltando información)
       if (!steamId || !data.metacritic || !data.age || !data.short) {
         wiki = await fromWiki(query).catch(() => null);
         if (wiki) {
@@ -464,17 +529,22 @@ async function getMeta(game, opts = {}) {
         }
       }
 
-      // 3. Imágenes: Steam → SteamGridDB → Wikipedia
-      const sgdb = await fromSgdb(query, steamId).catch(() => null);
-      if (sgdb) sources.push('steamgriddb');
+      // 4. Imágenes: Steam → GOG → Wikipedia
+      if (steamId && !gog && (!data.short || !data.about)) {
+        gog = await fromGog(query).catch(() => null);
+        if (gog) { sources.push('gog'); data = merge(data, gog.data); }
+      }
       const steamArt = steamId ? `${STEAM_CDN}/${steamId}` : null;
+      const steamIconUrls = steamId ? await steamIcons(steamId).catch(() => []) : [];
+      const gi = (gog && gog.images) || {};
+      const wi = (wiki && wiki.images) || {};
       const want = (kind) => !game[kind]; // si ya tienes una imagen propia, no hace falta descargarla
       const base = (kind) => path.join(artDir, `${game.id}-${kind}`);
       const [cover, hero, logo, icon] = await Promise.all([
-        want('cover') ? download([sgdb && sgdb.images.cover, steamArt && `${steamArt}/library_600x900.jpg`, wiki && wiki.images.cover, steamArt && `${steamArt}/header.jpg`], base('cover')) : null,
-        want('hero') ? download([steamArt && `${steamArt}/library_hero.jpg`, sgdb && sgdb.images.hero], base('hero')) : null,
-        want('logo') ? download([steamArt && `${steamArt}/logo.png`, sgdb && sgdb.images.logo, wiki && wiki.images.logo], base('logo')) : null,
-        download([sgdb && sgdb.images.icon], base('icon'))
+        want('cover') ? download([steamArt && `${steamArt}/library_600x900.jpg`, gi.cover, wi.cover, steamArt && `${steamArt}/header.jpg`], base('cover')) : null,
+        want('hero') ? download([steamArt && `${steamArt}/library_hero.jpg`, gi.hero], base('hero')) : null,
+        want('logo') ? download([steamArt && `${steamArt}/logo.png`, wi.logo], base('logo')) : null,
+        download([...steamIconUrls, gi.icon, wi.icon], base('icon'))
       ]);
 
       // ninguna petición llegó a ningún servidor: no hay internet, no se guarda nada
@@ -487,7 +557,7 @@ async function getMeta(game, opts = {}) {
         query: opts.query || (cached && cached.query) || null,
         steam_app_id: steamId,
         wikidata_id: wiki && wiki.wikidataId,
-        sgdb_id: sgdb && sgdb.sgdbId,
+        gog_id: gog && gog.gogId,
         data: found ? { ...data, appId: steamId } : null,
         cover: cover || (cached && cached.cover),
         hero: hero || (cached && cached.hero),

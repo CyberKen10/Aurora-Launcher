@@ -101,10 +101,14 @@ Para cada juego se prueban varias fuentes y se combinan:
    Steam le faltan datos: descripción (en español, o en inglés si no hay),
    desarrollador, editor, fecha, géneros, PEGI/ESRB, **nota de Metacritic** y
    portada. Si Wikidata conoce el AppID de Steam del juego, también se usa Steam.
-3. **SteamGridDB** (opcional): portadas, fondos, logos e iconos de casi
-   cualquier juego. Necesita una clave gratuita: créate una cuenta en
-   steamgriddb.com, copia la clave en *Preferencias → API* y pégala en
-   *Ajustes → Información de los juegos → Clave de SteamGridDB*.
+3. **GOG** (catálogo público): portada, fondo, icono, descripción, géneros,
+   desarrollador, fecha y valoración de juegos que no están en Steam.
+
+**Iconos**: se descargan de internet: el icono oficial en alta resolución de
+Steam, el de GOG o el de Wikidata. Solo si no aparece en ningún sitio se usa
+el icono grande (256 px) que lleva el propio `.exe`.
+
+Ninguna fuente necesita clave, cuenta ni configuración.
 
 Solo se aceptan resultados cuyo nombre coincida con el del juego. Si sale el
 juego equivocado o no encuentra nada, usa **⋯ → Buscar información…** y escribe
@@ -205,7 +209,8 @@ en `shell:startup`.
 src/
   main.js        proceso principal: ventana, lanzamiento de juegos, IPC
   scanner.js     detección de juegos, ejecutables, Steam y portadas
-  metadata.js    información de los juegos (Steam, Wikidata/Wikipedia, SteamGridDB)
+  metadata.js    información, portadas e iconos (Steam, GOG, Wikidata/Wikipedia)
+  exeicon.js     icono grande sacado del .exe (último recurso)
   db.js          base de datos SQLite (biblioteca, estadísticas e información)
   config.js      configuración en %APPDATA%\Aurora Launcher\config.json
   preload.js     API segura para la interfaz

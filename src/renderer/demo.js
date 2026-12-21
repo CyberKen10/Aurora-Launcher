@@ -126,7 +126,7 @@
         reviews: { score: pct > 90 ? 9 : pct > 80 ? 8 : 6, label: pct > 90 ? 'Extremadamente positivas' : pct > 80 ? 'Muy positivas' : 'Mayormente positivas', percent: pct, total: 1200 + i * 3456, positive: 0 }
       };
     },
-    dbStats: async () => ({ games: games.length, withInfo: games.length - 1, notFound: 1, hasSgdbKey: false }),
+    dbStats: async () => ({ games: games.length, withInfo: games.length - 1, notFound: 1 }),
     refetchMeta: async () => ({ total: 1, found: 0 }),
     onMetaProgress: () => {},
     onMetaUpdated: () => {},

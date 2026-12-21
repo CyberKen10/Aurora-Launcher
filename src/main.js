@@ -9,6 +9,7 @@ const { scanLibrary } = require('./scanner');
 const config = require('./config');
 const metadata = require('./metadata');
 const db = require('./db');
+const { extractIcon } = require('./exeicon');
 
 const WINDOWED = process.argv.includes('--windowed');
 const AUDIO_EXT = ['.mp3', '.ogg', '.wav', '.m4a', '.flac', '.aac', '.opus', '.webm'];
@@ -303,6 +304,17 @@ function registerIpc() {
   ipcMain.handle('get-icon', async (_e, id) => {
     const g = games.find((x) => x.id === id);
     if (!g || !g.iconPath) return null;
+    // Último recurso (si internet no dio icono): el icono grande que lleva el propio .exe
+    let exe = g.iconPath;
+    if (/\.lnk$/i.test(exe)) {
+      try { exe = shell.readShortcutLink(exe).target || exe; } catch { /* se usa el .lnk */ }
+    }
+    if (/\.exe$/i.test(exe)) {
+      const base = path.join(app.getPath('userData'), 'cache', 'icons', g.id);
+      const cached = ['.png', '.ico'].map((e) => base + e).find((f) => fs.existsSync(f));
+      const file = cached || await extractIcon(exe, base);
+      if (file) return toMediaUrl(file);
+    }
     try {
       const img = await app.getFileIcon(g.iconPath, { size: 'large' });
       return img.isEmpty() ? null : img.toDataURL();
@@ -367,7 +379,7 @@ function registerIpc() {
     return true;
   });
 
-  ipcMain.handle('db-stats', () => ({ ...db.counts(), file: dbFile(), hasSgdbKey: !!config.get().sgdbKey }));
+  ipcMain.handle('db-stats', () => ({ ...db.counts(), file: dbFile() }));
 
   // Vuelve a buscar la información de los juegos que no la tienen (o de todos)
   let refetching = false;
@@ -433,8 +445,7 @@ app.whenReady().then(async () => {
   await db.open(dbFile());
   metadata.init({
     fetch: (url, opts) => net.fetch(url, opts),
-    artDir: path.join(app.getPath('userData'), 'cache', 'art'),
-    sgdbKey: () => config.get().sgdbKey || null
+    artDir: path.join(app.getPath('userData'), 'cache', 'art')
   });
   registerIpc();
   createWindow();

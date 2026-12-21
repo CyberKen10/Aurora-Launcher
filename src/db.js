@@ -5,7 +5,7 @@
  *
  * Tablas:
  *  - games      biblioteca: cada juego encontrado, con tu valoración, tiempo jugado y última partida
- *  - game_info  información descargada (descripción, notas, edad…) y rutas de las imágenes guardadas
+ *  - game_info  información descargada (descripción, notas, edad…) y rutas de las imágenes e iconos guardados
  *
  * La base de datos vive en memoria y se escribe en disco poco después de cada cambio.
  */
@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS game_info (
   query        TEXT,               -- nombre buscado (si lo corregiste a mano)
   steam_app_id TEXT,
   wikidata_id  TEXT,
-  sgdb_id      TEXT,
+  gog_id       TEXT,
   data         TEXT,               -- JSON con descripción, géneros, notas, edad, capturas…
   cover        TEXT,               -- rutas locales de las imágenes descargadas
   hero         TEXT,
@@ -64,6 +64,9 @@ async function open(dbFile) {
     db = new SQL.Database();
   }
   db.run(SCHEMA);
+  // la versión anterior tenía sgdb_id en lugar de gog_id
+  const cols = all('PRAGMA table_info(game_info)').map((c) => c.name);
+  if (!cols.includes('gog_id')) db.run('ALTER TABLE game_info ADD COLUMN gog_id TEXT');
   return db;
 }
 
@@ -147,14 +150,14 @@ function getInfo(id) {
 }
 
 function saveInfo(id, info) {
-  run(`INSERT INTO game_info (game_id, status, sources, query, steam_app_id, wikidata_id, sgdb_id, data, cover, hero, logo, icon, fetched_at)
+  run(`INSERT INTO game_info (game_id, status, sources, query, steam_app_id, wikidata_id, gog_id, data, cover, hero, logo, icon, fetched_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(game_id) DO UPDATE SET status = excluded.status, sources = excluded.sources, query = excluded.query,
-         steam_app_id = excluded.steam_app_id, wikidata_id = excluded.wikidata_id, sgdb_id = excluded.sgdb_id,
+         steam_app_id = excluded.steam_app_id, wikidata_id = excluded.wikidata_id, gog_id = excluded.gog_id,
          data = excluded.data, cover = excluded.cover, hero = excluded.hero, logo = excluded.logo, icon = excluded.icon,
          fetched_at = excluded.fetched_at`,
   [id, info.status, info.sources || null, info.query || null, info.steam_app_id || null, info.wikidata_id || null,
-    info.sgdb_id || null, info.data ? JSON.stringify(info.data) : null, info.cover || null, info.hero || null,
+    info.gog_id || null, info.data ? JSON.stringify(info.data) : null, info.cover || null, info.hero || null,
     info.logo || null, info.icon || null, info.fetched_at || Date.now()]);
 }
 

@@ -178,7 +178,8 @@
         firstImage([g.cover, g.metaCover, steam && `${steam}/library_600x900.jpg`, steam && `${steam}/header.jpg`].filter(Boolean)),
         firstImage([g.hero, g.metaHero, steam && `${steam}/library_hero.jpg`].filter(Boolean)),
         firstImage([g.logo, g.metaLogo, steam && `${steam}/logo.png`].filter(Boolean)),
-        api.getIcon(g.id).catch(() => null).then((ic) => ic || firstImage([g.metaIcon].filter(Boolean)))
+        // icono de internet (Steam / GOG / Wikidata) y, si no hay, el del propio juego
+        firstImage([g.metaIcon].filter(Boolean)).then((ic) => ic || api.getIcon(g.id).catch(() => null))
       ]);
       Object.assign(a, { cover, hero, logo, icon });
       if (icon && !cover) a.color = await dominantColor(icon);
@@ -812,7 +813,6 @@
     $('#optSound').checked = state.settings.sound;
     api.dbStats().then((d) => {
       $('#dbStatsLabel').textContent = `${d.games} juegos guardados · ${d.withInfo} con información · ${d.notFound} sin encontrar`;
-      $('#btnSgdbKey').querySelector('b').textContent = d.hasSgdbKey ? 'Configurada' : 'Sin configurar';
     }).catch(() => {});
     const au = state.audio || {};
     $('#musicModeLabel').textContent = MUSIC_MODES[au.musicMode] || MUSIC_MODES.builtin;
@@ -1065,9 +1065,9 @@
     const r = m && m.reviews;
     $('#hubScore').textContent = r ? (r.percent / 20).toFixed(1).replace('.', ',') : '—';
     setStars($('#hubStars'), r ? r.percent / 20 : 0);
-    $('#hubReviews').textContent = r
-      ? `${r.label || ''} · ${r.percent}% de ${r.total.toLocaleString('es-ES')} reseñas`
-      : 'Sin valoraciones';
+    $('#hubReviews').textContent = !r ? 'Sin valoraciones'
+      : r.total ? `${r.label || ''} · ${r.percent}% de ${r.total.toLocaleString('es-ES')} reseñas`
+      : (r.label || '');
     const mc = $('#hubMeta');
     if (m && m.metacritic) {
       const sc = m.metacritic.score;
@@ -1109,7 +1109,7 @@
     $('#hubFacts').innerHTML = facts.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd title="${esc(v)}">${esc(v)}</dd></div>`).join('');
   }
 
-  const SOURCE_NAMES = { steam: 'Tienda de Steam', wikipedia: 'Wikipedia / Wikidata', steamgriddb: 'SteamGridDB' };
+  const SOURCE_NAMES = { steam: 'Tienda de Steam', gog: 'GOG', wikipedia: 'Wikipedia / Wikidata' };
 
   const hubItems = () => [...el.hub.querySelectorAll('[data-hub]')].filter((n) => n.offsetParent !== null);
 
@@ -1459,14 +1459,6 @@
   // ------------------------------------------------------------------
   // Base de datos de información
   // ------------------------------------------------------------------
-
-  $('#btnSgdbKey').addEventListener('click', () => {
-    openPrompt('Pega tu clave de API de SteamGridDB (escribe - para quitarla)', '', async (v) => {
-      await api.setSetting('sgdbKey', v === '-' ? null : v);
-      toast('Clave guardada. Pulsa "Buscar información que falta" para descargar las imágenes.');
-      renderSettings();
-    }, 'settings');
-  });
 
   async function refetch(all) {
     toast(all ? 'Actualizando la información de todos los juegos…' : 'Buscando la información que falta…');
