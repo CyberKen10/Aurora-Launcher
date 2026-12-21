@@ -92,8 +92,9 @@ Cada cambio que se sube a `main` se compila solo y se publica en
 - **Si un juego no abre** (o se cierra nada más abrirse), sale la lista de
   ejecutables de su carpeta para elegir el bueno, o *Buscar en el equipo…*. En
   esa lista también salen los **accesos directos** del juego (`.lnk` y `.url`):
-  los de su carpeta y los del Escritorio y el menú Inicio que apuntan al juego,
-  abren su juego de Steam o se llaman como él. Si
+  los de su carpeta y los que tengas sueltos en la carpeta raíz de tus juegos
+  (la de Ajustes) que apuntan al juego, abren su juego de Steam o se llaman
+  como él. Si
   Windows no deja abrirlo directamente (p. ej. necesita administrador), se abre
   como al hacer doble clic.
 

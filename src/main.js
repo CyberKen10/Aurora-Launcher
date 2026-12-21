@@ -1043,8 +1043,18 @@ function registerIpc() {
     const list = dir && fs.existsSync(dir) ? (await listExes(dir, path.basename(dir))).slice(0, 12) : [];
     // también los accesos directos del juego (carpeta, Escritorio y menú Inicio)
     const name = (config.get().overrides[id] || {}).name || g.name;
-    const links = await findShortcuts({ dir: dir && fs.existsSync(dir) ? dir : null, name, steamAppId: g.steamAppId },
-      { readLink: process.platform === 'win32' ? (f) => shell.readShortcutLink(f) : null, desktopDir: app.getPath('desktop') })
+    // si el juego es un acceso suelto en la carpeta raíz, su carpeta es a la que apunta
+    const roots = (config.get().folders || []).map((f) => path.resolve(f).toLowerCase());
+    let gameDir = dir && fs.existsSync(dir) ? dir : null;
+    if (gameDir && roots.includes(path.resolve(gameDir).toLowerCase())) {
+      gameDir = null;
+      try {
+        const t = g.type === 'lnk' && process.platform === 'win32' ? shell.readShortcutLink(g.target).target : null;
+        if (t && fs.existsSync(t) && !roots.includes(path.resolve(path.dirname(t)).toLowerCase())) gameDir = path.dirname(t);
+      } catch { /* sin destino */ }
+    }
+    const links = await findShortcuts({ dir: gameDir, name, steamAppId: g.steamAppId },
+      { readLink: process.platform === 'win32' ? (f) => shell.readShortcutLink(f) : null, roots: config.get().folders || [] })
       .catch(() => []);
     const ov = config.get().overrides[id] || {};
     const current = ov.exe || (g.type === 'steam' ? null : g.target);

@@ -4,13 +4,13 @@
  * Accesos directos de un juego (.lnk y .url) que se pueden elegir para abrirlo,
  * igual que un ejecutable. Se buscan:
  *  - dentro de la carpeta del juego;
- *  - en el Escritorio y en el menú Inicio (del usuario y de todos los usuarios),
- *    si apuntan a la carpeta del juego, abren su juego de Steam o se llaman como él.
+ *  - sueltos en las carpetas de juegos que se añadieron en Ajustes (la carpeta
+ *    raíz), si apuntan a la carpeta del juego, abren su juego de Steam o se llaman
+ *    como él.
  */
 
 const fs = require('fs');
 const fsp = fs.promises;
-const os = require('os');
 const path = require('path');
 const { parseIni, norm } = require('./scanner');
 
@@ -31,19 +31,6 @@ async function collect(dir, depth, out, limit = 600) {
       out.push(full);
     }
   }
-}
-
-/** Sitios del sistema donde suelen estar los accesos directos (Windows). */
-function systemPlaces(desktopDir) {
-  if (process.platform !== 'win32') return [];
-  const env = process.env;
-  const places = [];
-  const add = (label, dir, depth) => { if (dir && fs.existsSync(dir)) places.push({ label, dir, depth }); };
-  add('Escritorio', desktopDir || path.join(os.homedir(), 'Desktop'), 0);
-  add('Escritorio público', env.PUBLIC && path.join(env.PUBLIC, 'Desktop'), 0);
-  add('Menú Inicio', env.APPDATA && path.join(env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs'), 2);
-  add('Menú Inicio', env.ProgramData && path.join(env.ProgramData, 'Microsoft', 'Windows', 'Start Menu', 'Programs'), 2);
-  return places;
 }
 
 const inside = (file, dir) => {
@@ -70,8 +57,9 @@ async function describe(file, readLink) {
 /**
  * Accesos directos del juego: [{ path, label, score }], los mejores primero.
  *   game: { dir, name, steamAppId }
+ *   roots: carpetas de juegos de Ajustes (solo se miran los accesos sueltos en ellas)
  */
-async function findShortcuts(game, { readLink, desktopDir } = {}) {
+async function findShortcuts(game, { readLink, roots = [] } = {}) {
   const found = new Map();
   const want = norm(game.name);
   const add = (file, label, score) => {
@@ -92,10 +80,11 @@ async function findShortcuts(game, { readLink, desktopDir } = {}) {
     for (const f of list) add(f, path.relative(game.dir, f), 40 + nameMatch(f) * 10);
   }
 
-  // 2) Escritorio y menú Inicio
-  for (const place of systemPlaces(desktopDir)) {
+  // 2) sueltos en la carpeta raíz de los juegos
+  for (const root of roots) {
+    if (!root || !fs.existsSync(root)) continue;
     const list = [];
-    await collect(place.dir, place.depth, list);
+    await collect(root, 0, list);
     for (const f of list) {
       const byName = nameMatch(f);
       const d = await describe(f, readLink);
@@ -107,7 +96,7 @@ async function findShortcuts(game, { readLink, desktopDir } = {}) {
       if (!toFolder && !toSteam && byName < 2 && !(byName === 1 && (d.url || d.target))) continue;
       if (!toFolder && !toSteam && byName < 1) continue;
       const score = (toFolder || toSteam ? 60 : 20) + byName * 10;
-      add(f, `Acceso directo (${place.label}): ${path.basename(f).replace(/\.(lnk|url)$/i, '')}`, score);
+      add(f, `Acceso directo: ${path.basename(f)}`, score);
     }
   }
   return [...found.values()].sort((a, b) => b.score - a.score).slice(0, 10);
