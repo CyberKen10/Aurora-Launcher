@@ -340,7 +340,7 @@ function launchGame(original) {
           return;
         }
         // ¿queda algún proceso del juego abierto (p. ej. se reinició solo)?
-        if (c.folder && await gamectl.isRunning({ folder: c.folder })) { c.pid = null; return; }
+        if ((c.folder || c.exe) && await gamectl.isRunning({ folder: c.folder, exe: c.exe })) { c.pid = null; return; }
         endSession(c, now);
       });
       child.unref();
@@ -361,10 +361,10 @@ function startSession(c) {
   c.lastAlive = c.startedAt;
   c.seen = false;
   clearInterval(watchTimer);
-  if (process.platform !== 'win32' || !c.folder) return;
+  if (process.platform !== 'win32' || (!c.folder && !c.exe)) return;
   watchTimer = setInterval(async () => {
     if (current !== c || c.ended) { clearInterval(watchTimer); return; }
-    const alive = await gamectl.isRunning({ folder: c.folder, pid: c.pid });
+    const alive = await gamectl.isRunning({ folder: c.folder, pid: c.pid, exe: c.exe });
     if (current !== c || c.ended) return;
     const now = Date.now();
     if (alive) { c.seen = true; c.lastAlive = now; return; }
@@ -442,16 +442,20 @@ function overlayState() {
     current: cur ? { ...publicGame(cur), startedAt: current.startedAt, canClose: !!(current.folder || current.pid) } : null,
     recent,
     nativePad: xinput.isAvailable(),
-    inGame: !!cur && !(win && win.isFocused())
+    inGame: !overlayFromLauncher
   };
 }
 
 function showOverlay() {
   if (!overlay) createOverlay();
   const display = win ? screen.getDisplayMatching(win.getBounds()) : screen.getPrimaryDisplay();
-  overlay.setBounds(display.bounds);
   clearTimeout(overlayHideTimer);
   overlayFromLauncher = !!(win && win.isFocused());
+  // Dentro de un juego la barra ocupa solo su franja (no tapa la pantalla entera)
+  // y no puede recibir el foco: así el juego nunca se entera de que está ahí.
+  const b = display.bounds;
+  overlay.setBounds(overlayFromLauncher ? b : { x: b.x, y: b.y, width: Math.round(Math.min(b.height * 0.6, b.width * 0.42)), height: b.height });
+  overlay.setFocusable(overlayFromLauncher);
   const send = () => overlay && overlay.webContents.send('overlay-open', overlayState());
   if (overlay.webContents.isLoading()) overlay.webContents.once('did-finish-load', send);
   else send();
@@ -464,7 +468,7 @@ function showOverlay() {
     // salen de pantalla completa o se minimizan. El mando llega por XInput.
     overlay.showInactive();
   }
-  overlay.moveTop();
+  if (overlayFromLauncher) overlay.moveTop();
   xinput.setNavigation(true);
   win && win.webContents.send('overlay-visible', true);
 

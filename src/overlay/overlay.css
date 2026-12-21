@@ -3,7 +3,7 @@
   --spring: cubic-bezier(.34, 1.36, .64, 1);
   --text: #f4f6fb;
   --dim: rgba(244, 246, 251, .62);
-  --w: min(52vh, 34vw);
+  --w: 52vh;
 }
 * { box-sizing: border-box; }
 html, body {
@@ -25,13 +25,14 @@ html, body {
   transition: opacity .25s var(--ease);
 }
 body.open #shade { opacity: 1; }
+body.ingame #shade { display: none; }
 
 #guide {
   position: fixed;
   top: 2.4vh;
   bottom: 2.4vh;
   left: 2.4vh;
-  width: var(--w);
+  width: min(var(--w), calc(100vw - 4.8vh));
   display: flex;
   flex-direction: column;
   gap: 2.2vh;
@@ -121,7 +122,7 @@ footer { display: flex; gap: 2vh; font-size: 1.4vh; color: var(--dim); }
 /* Confirmación */
 #confirm { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(0,0,0,.5); }
 #confirm[hidden] { display: none; }
-#confirm .box { min-width: 44vh; padding: 3vh; border-radius: 2vh; background: rgba(24, 28, 40, .96); box-shadow: 0 2vh 8vh rgba(0,0,0,.6); text-align: center; animation: pop .3s var(--spring); }
+#confirm .box { min-width: min(44vh, calc(100vw - 6vh)); max-width: calc(100vw - 6vh); padding: 3vh; border-radius: 2vh; background: rgba(24, 28, 40, .96); box-shadow: 0 2vh 8vh rgba(0,0,0,.6); text-align: center; animation: pop .3s var(--spring); }
 #confirm p { margin: 0 0 2.4vh; font-size: 2vh; }
 #confirm .row { display: flex; gap: 1.2vh; justify-content: center; }
 @keyframes pop { from { transform: scale(.9); opacity: 0; } }

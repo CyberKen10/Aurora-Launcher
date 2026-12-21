@@ -121,6 +121,11 @@
     if (act === 'close' && cur) {
       return ask(`¿Cerrar ${cur.name}? Se perderá lo que no hayas guardado.`, () => api.action('close'));
     }
+    if (act === 'launch' && !cur && data.inGame) {
+      // por si el juego sigue abierto aunque no se haya podido detectar
+      const g = data.recent.find((x) => x.id === n.dataset.id);
+      return ask(`¿Ir al inicio y abrir ${g ? g.name : 'este juego'}?`, () => api.action('launch', n.dataset.id));
+    }
     if (act === 'launch' && cur && cur.canClose) {
       const g = data.recent.find((x) => x.id === n.dataset.id);
       return ask(`Se cerrará ${cur.name} para abrir ${g ? g.name : 'el otro juego'}. ¿Continuar?`, () => api.action('launch', n.dataset.id));
@@ -148,6 +153,7 @@
     $('#confirm').hidden = true;
     render();
     if (!reopening) focusIdx = 0;
+    document.body.classList.toggle('ingame', !!state.inGame);
     document.body.classList.add('open');
     paint();
   });

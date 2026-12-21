@@ -57,9 +57,15 @@ function selector(folder, pid, name) {
 }
 
 /** ¿Hay algún proceso del juego abierto? */
-async function isRunning({ folder, pid }) {
-  if (process.platform !== 'win32' || (!folder && !pid)) return false;
-  const out = await ps(`@(${selector(folder, pid)}).Count`);
+function exeName(exe) {
+  const name = exe ? path.basename(exe).replace(/\.(exe|lnk)$/i, '') : '';
+  return name.length >= 3 && !/^(launcher|start|play|game|setup|run)$/i.test(name) ? name : null;
+}
+
+async function isRunning({ folder, pid, exe }) {
+  const name = exeName(exe);
+  if (process.platform !== 'win32' || (!folder && !pid && !name)) return false;
+  const out = await ps(`@(${selector(folder, pid, name)}).Count`);
   return Number(out.trim()) > 0;
 }
 
@@ -68,8 +74,7 @@ async function isRunning({ folder, pid }) {
  * 'running' si está abierto pero aún sin ventana, 'none' si no hay nada.
  */
 async function windowState({ folder, pid, exe }) {
-  const name = exe ? path.basename(exe).replace(/\.(exe|lnk)$/i, '') : '';
-  const useName = name.length >= 3 && !/^(launcher|start|play|game|setup|run)$/i.test(name) ? name : null;
+  const useName = exeName(exe);
   if (process.platform !== 'win32' || (!folder && !pid && !useName)) return 'unknown';
   const out = await ps(`$p = @(${selector(folder, pid, useName)}); if (@($p | Where-Object { $_.MainWindowHandle -ne 0 }).Count -gt 0) { 'window' } elseif ($p.Count -gt 0) { 'running' } else { 'none' }`, 8000);
   const v = out.trim();

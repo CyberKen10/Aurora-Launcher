@@ -273,9 +273,9 @@ src/
 - Si un juego pasa por un lanzador intermedio que se cierra enseguida
   (habitual en algunos juegos), el launcher se queda minimizado; abre la barra
   rápida con el botón central del mando o Ctrl + Alt + Inicio.
-- La barra rápida se abre **sin quitarle el foco al juego**, para que no salga
-  de pantalla completa. Manéjala con el mando; si haces clic con el ratón, el
-  juego sí pierde el foco.
+- La barra rápida se abre **sin quitarle el foco al juego** y ocupando solo su
+  franja de la izquierda, para que el juego siga a pantalla completa y no se
+  cierre ni se minimice. Dentro de un juego se maneja con el mando.
 - **Botón central y Xbox Game Bar**: Windows abre su Game Bar con ese botón.
   Para que solo salga la barra de Aurora, desactívalo en *Configuración →
   Juegos → Xbox Game Bar* (o usa Vista + Menú).
