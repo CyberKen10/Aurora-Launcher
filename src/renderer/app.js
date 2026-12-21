@@ -174,10 +174,11 @@
     const steam = appId ? `${STEAM_CDN}/${appId}` : null;
     a.promise = (async () => {
       const [cover, hero, logo, icon] = await Promise.all([
-        firstImage([g.cover, steam && `${steam}/library_600x900.jpg`, steam && `${steam}/header.jpg`].filter(Boolean)),
-        firstImage([g.hero, steam && `${steam}/library_hero.jpg`].filter(Boolean)),
-        firstImage([g.logo, steam && `${steam}/logo.png`].filter(Boolean)),
-        api.getIcon(g.id).catch(() => null)
+        // propias → guardadas en la base de datos → CDN de Steam
+        firstImage([g.cover, g.metaCover, steam && `${steam}/library_600x900.jpg`, steam && `${steam}/header.jpg`].filter(Boolean)),
+        firstImage([g.hero, g.metaHero, steam && `${steam}/library_hero.jpg`].filter(Boolean)),
+        firstImage([g.logo, g.metaLogo, steam && `${steam}/logo.png`].filter(Boolean)),
+        api.getIcon(g.id).catch(() => null).then((ic) => ic || firstImage([g.metaIcon].filter(Boolean)))
       ]);
       Object.assign(a, { cover, hero, logo, icon });
       if (icon && !cover) a.color = await dominantColor(icon);
@@ -649,8 +650,19 @@
     let z = state.menuReturn;
     if (z === 'library' && el.library.hidden) z = 'row';
     if (z === 'hub' && !el.body.classList.contains('hub-open')) z = 'actions';
-    if (!['library', 'actions', 'hub'].includes(z)) z = 'row';
+    if (z === 'settings' && el.settings.hidden) z = 'row';
+    if (!['library', 'actions', 'hub', 'settings'].includes(z)) z = 'row';
     setZone(z);
+  }
+
+  /** Ventana con un campo de texto en el centro de la pantalla. */
+  function openPrompt(label, initial, onSubmit, returnZone) {
+    state.menuReturn = returnZone || state.zone;
+    el.menu.hidden = false;
+    promptInMenu(label, initial, onSubmit);
+    el.menu.style.left = `${(window.innerWidth - el.menu.offsetWidth) / 2}px`;
+    el.menu.style.top = `${window.innerHeight * 0.36}px`;
+    setZone('menu');
   }
 
   function handleMenu(action) {
@@ -798,6 +810,10 @@
       unhide.textContent = `Mostrar ocultos (${hidden})`;
     } else if (unhide) unhide.remove();
     $('#optSound').checked = state.settings.sound;
+    api.dbStats().then((d) => {
+      $('#dbStatsLabel').textContent = `${d.games} juegos guardados · ${d.withInfo} con información · ${d.notFound} sin encontrar`;
+      $('#btnSgdbKey').querySelector('b').textContent = d.hasSgdbKey ? 'Configurada' : 'Sin configurar';
+    }).catch(() => {});
     const au = state.audio || {};
     $('#musicModeLabel').textContent = MUSIC_MODES[au.musicMode] || MUSIC_MODES.builtin;
     $('#musicPathLabel').textContent = au.musicPath
@@ -993,10 +1009,18 @@
 
   // Si un juego sin imágenes propias se ha identificado en Steam, usa su arte oficial
   function applyMetaArt(g, data) {
-    if (!data || !data.appId || g.steamAppId || g.metaAppId === data.appId) return;
-    const a = art.get(g.id);
-    if (a && a.cover && a.hero && a.logo) return;
-    g.metaAppId = data.appId;
+    if (!data) return;
+    const im = data.images || {};
+    const next = {
+      metaAppId: g.steamAppId ? null : (data.appId || g.metaAppId || null),
+      metaCover: im.cover || g.metaCover || null,
+      metaHero: im.hero || g.metaHero || null,
+      metaLogo: im.logo || g.metaLogo || null,
+      metaIcon: im.icon || g.metaIcon || null
+    };
+    const changed = Object.keys(next).some((k) => (next[k] || null) !== (g[k] || null));
+    if (!changed) return;
+    Object.assign(g, next);
     art.delete(g.id);
     resolveArt(g).then(() => {
       document.querySelectorAll(`#row .tile`).forEach((t) => {
@@ -1079,10 +1103,13 @@
       ['Se abre con', TYPE_LABEL[g.type] || g.type],
       ['Carpeta', g.source],
       ['Modos', m && m.categories.slice(0, 3).join(', ')],
-      ['Tienda', m && m.appId ? `Steam · ${m.appId}` : null]
+      ['Tienda', m && m.appId ? `Steam · ${m.appId}` : null],
+      ['Información de', m && m.sources && m.sources.length ? m.sources.map((x) => SOURCE_NAMES[x] || x).join(', ') : null]
     ].filter(([, v]) => v);
     $('#hubFacts').innerHTML = facts.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd title="${esc(v)}">${esc(v)}</dd></div>`).join('');
   }
+
+  const SOURCE_NAMES = { steam: 'Tienda de Steam', wikipedia: 'Wikipedia / Wikidata', steamgriddb: 'SteamGridDB' };
 
   const hubItems = () => [...el.hub.querySelectorAll('[data-hub]')].filter((n) => n.offsetParent !== null);
 
@@ -1428,6 +1455,41 @@
     paintFocus();
     toast(Sfx.customNames().length ? `${Sfx.customNames().length} sonidos propios cargados` : 'No hay sonidos propios; se usan los integrados');
   });
+
+  // ------------------------------------------------------------------
+  // Base de datos de información
+  // ------------------------------------------------------------------
+
+  $('#btnSgdbKey').addEventListener('click', () => {
+    openPrompt('Pega tu clave de API de SteamGridDB (escribe - para quitarla)', '', async (v) => {
+      await api.setSetting('sgdbKey', v === '-' ? null : v);
+      toast('Clave guardada. Pulsa "Buscar información que falta" para descargar las imágenes.');
+      renderSettings();
+    }, 'settings');
+  });
+
+  async function refetch(all) {
+    toast(all ? 'Actualizando la información de todos los juegos…' : 'Buscando la información que falta…');
+    const r = await api.refetchMeta(all);
+    if (r.busy) { toast('Ya se está buscando información'); return; }
+    renderSettings();
+    toast(r.total ? `Listo: ${r.found} de ${r.total} juegos con información` : 'Todos los juegos ya tienen información');
+  }
+  $('#btnRefetchMissing').addEventListener('click', () => refetch(false));
+  $('#btnRefetchAll').addEventListener('click', () => refetch(true));
+
+  if (api.onMetaProgress) {
+    api.onMetaProgress(({ done, total, name }) => {
+      if (done < total) toast(`Buscando información ${done + 1}/${total}: ${name}`);
+    });
+    api.onMetaUpdated(({ id, meta }) => {
+      const g = state.all.find((x) => x.id === id);
+      if (!g) return;
+      state.meta.set(id, meta);
+      applyMetaArt(g, meta);
+      if (currentGame() === g) renderMeta(g);
+    });
+  }
 
   // ------------------------------------------------------------------
   // Carga de datos

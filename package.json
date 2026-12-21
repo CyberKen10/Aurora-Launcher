@@ -32,5 +32,8 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true
     }
+  },
+  "dependencies": {
+    "sql.js": "^1.17.0"
   }
 }

@@ -8,6 +8,7 @@ const { pathToFileURL } = require('url');
 const { scanLibrary } = require('./scanner');
 const config = require('./config');
 const metadata = require('./metadata');
+const db = require('./db');
 
 const WINDOWED = process.argv.includes('--windowed');
 const AUDIO_EXT = ['.mp3', '.ogg', '.wav', '.m4a', '.flac', '.aac', '.opus', '.webm'];
@@ -87,8 +88,16 @@ function toMediaUrl(p) {
   return p ? `aurora-file://f/${encodePath(p)}` : null;
 }
 
+function publicMeta(m) {
+  if (!m) return null;
+  const im = m.images || {};
+  return { ...m, images: { cover: toMediaUrl(im.cover), hero: toMediaUrl(im.hero), logo: toMediaUrl(im.logo), icon: toMediaUrl(im.icon) } };
+}
+
 function publicGame(g) {
   const ov = config.get().overrides[g.id] || {};
+  const st = db.stats(g.id);
+  const meta = publicMeta(metadata.cached(g.id));
   return {
     id: g.id,
     name: ov.name || g.name,
@@ -98,10 +107,14 @@ function publicGame(g) {
     hero: toMediaUrl(ov.hero || g.hero),
     logo: toMediaUrl(g.logo),
     hidden: !!ov.hidden,
-    lastPlayed: config.get().lastPlayed[g.id] || 0,
-    playtime: (config.get().playtime || {})[g.id] || 0,
-    userRating: ov.userRating || 0,
-    metaAppId: g.steamAppId ? null : metadata.cachedAppId(g.id),
+    lastPlayed: st.last_played || 0,
+    playtime: st.playtime_ms || 0,
+    userRating: st.user_rating || 0,
+    metaAppId: g.steamAppId ? null : (meta && meta.appId) || null,
+    metaCover: meta ? meta.images.cover : null,
+    metaHero: meta ? meta.images.hero : null,
+    metaLogo: meta ? meta.images.logo : null,
+    metaIcon: meta ? meta.images.icon : null,
     source: g.source
   };
 }
@@ -159,7 +172,24 @@ function audioState() {
 
 async function refresh() {
   games = await scanLibrary(config.get().folders);
+  db.upsertGames(games);
+  migrateConfigStats();
   return games.map(publicGame);
+}
+
+// Versiones anteriores guardaban partidas y valoraciones en config.json: se pasan a la base de datos una vez
+function migrateConfigStats() {
+  if (db.getMeta('migrated_config_stats')) return;
+  const c = config.get();
+  for (const [id, ts] of Object.entries(c.lastPlayed || {})) db.setLastPlayed(id, ts);
+  for (const [id, ms] of Object.entries(c.playtime || {})) db.addPlaytime(id, ms);
+  for (const [id, ov] of Object.entries(c.overrides || {})) if (ov.userRating) db.setUserRating(id, ov.userRating);
+  db.setMeta('migrated_config_stats', Date.now());
+}
+
+function gameForMeta(g) {
+  const ov = config.get().overrides[g.id] || {};
+  return { ...g, name: ov.name || g.name, cover: ov.cover || g.cover, hero: ov.hero || g.hero };
 }
 
 function bringToFront() {
@@ -231,10 +261,7 @@ function launchGame(game) {
         // (el juego real sigue abierto), así que no volvemos al frente.
         const shortLived = elapsed < 15000;
         if (!shortLived) {
-          config.update((c) => {
-            c.playtime = c.playtime || {};
-            c.playtime[game.id] = (c.playtime[game.id] || 0) + elapsed;
-          });
+          db.addPlaytime(game.id, elapsed);
         }
         if (!shortLived) bringToFront();
         win && win.webContents.send('game-exited', { id: game.id, elapsed, shortLived });
@@ -318,7 +345,7 @@ function registerIpc() {
   ipcMain.handle('launch', async (_e, id) => {
     const g = games.find((x) => x.id === id);
     if (!g) return { ok: false, error: 'Juego no encontrado' };
-    config.update((c) => { c.lastPlayed[id] = Date.now(); });
+    db.setLastPlayed(id, Date.now());
     return launchGame(g);
   });
 
@@ -332,13 +359,39 @@ function registerIpc() {
   ipcMain.handle('get-meta', async (_e, { id, query, force }) => {
     const g = games.find((x) => x.id === id);
     if (!g) return null;
-    const ov = config.get().overrides[id] || {};
-    return metadata.getMeta({ ...g, name: ov.name || g.name }, { query, force });
+    return publicMeta(await metadata.getMeta(gameForMeta(g), { query, force }));
   });
 
   ipcMain.handle('rate-game', (_e, { id, rating }) => {
-    config.update((c) => { c.overrides[id] = { ...(c.overrides[id] || {}), userRating: rating }; });
+    db.setUserRating(id, rating);
     return true;
+  });
+
+  ipcMain.handle('db-stats', () => ({ ...db.counts(), file: dbFile(), hasSgdbKey: !!config.get().sgdbKey }));
+
+  // Vuelve a buscar la información de los juegos que no la tienen (o de todos)
+  let refetching = false;
+  ipcMain.handle('refetch-meta', async (_e, { all } = {}) => {
+    if (refetching) return { busy: true };
+    refetching = true;
+    try {
+      const list = games.filter((g) => {
+        if (all) return true;
+        const info = db.getInfo(g.id);
+        return !info || info.status !== 'found' || !info.cover;
+      });
+      let found = 0;
+      for (let i = 0; i < list.length; i++) {
+        win && win.webContents.send('meta-progress', { done: i, total: list.length, name: list[i].name });
+        const m = await metadata.getMeta(gameForMeta(list[i]), { force: true }).catch(() => null);
+        if (m) found++;
+        win && win.webContents.send('meta-updated', { id: list[i].id, meta: publicMeta(m) });
+      }
+      win && win.webContents.send('meta-progress', { done: list.length, total: list.length });
+      return { total: list.length, found };
+    } finally {
+      refetching = false;
+    }
   });
 
   ipcMain.handle('pick-music', async (_e, kind) => {
@@ -365,7 +418,11 @@ function registerIpc() {
   ipcMain.handle('quit', () => app.quit());
 }
 
-app.whenReady().then(() => {
+function dbFile() {
+  return path.join(app.getPath('userData'), 'aurora.sqlite');
+}
+
+app.whenReady().then(async () => {
   protocol.handle('aurora-file', (req) => {
     const url = new URL(req.url);
     const encoded = url.pathname.replace(/^\//, '');
@@ -373,7 +430,12 @@ app.whenReady().then(() => {
     return net.fetch(pathToFileURL(filePath).toString());
   });
 
-  metadata.init({ file: path.join(app.getPath('userData'), 'metadata.json'), fetch: (url, opts) => net.fetch(url, opts) });
+  await db.open(dbFile());
+  metadata.init({
+    fetch: (url, opts) => net.fetch(url, opts),
+    artDir: path.join(app.getPath('userData'), 'cache', 'art'),
+    sgdbKey: () => config.get().sgdbKey || null
+  });
   registerIpc();
   createWindow();
 
@@ -381,7 +443,10 @@ app.whenReady().then(() => {
   globalShortcut.register('CommandOrControl+Alt+Home', bringToFront);
 });
 
-app.on('will-quit', () => globalShortcut.unregisterAll());
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll();
+  db.flush();
+});
 app.on('window-all-closed', () => app.quit());
 
 const gotLock = app.requestSingleInstanceLock();

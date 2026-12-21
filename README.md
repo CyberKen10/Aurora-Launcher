@@ -92,15 +92,41 @@ imagen, usa el icono del `.exe` sobre un degradado con su color dominante.
 
 ## De dónde sale la información de los juegos
 
-Se descarga de la tienda de Steam, en español cuando existe, y se guarda en
-caché (`%APPDATA%\Aurora Launcher\metadata.json`, se refresca cada dos semanas):
+Para cada juego se prueban varias fuentes y se combinan:
 
-- **Juegos de Steam**: por su AppID.
-- **Resto de juegos**: se buscan por nombre en la tienda y solo se aceptan si
-  el nombre coincide; si un juego se identifica, también se usan sus portadas,
-  fondo y logo oficiales cuando no tienes imágenes propias.
-- Si no encuentra un juego o encuentra el que no es, usa **⋯ → Buscar
-  información…** y escribe su nombre tal como aparece en la tienda.
+1. **Tienda de Steam** (en español): descripción, géneros, fecha, desarrollador,
+   editor, PEGI/ESRB, valoración de los jugadores, Metascore, capturas y arte oficial.
+   Los juegos que no son de Steam se buscan por nombre.
+2. **Wikidata y Wikipedia**, para los juegos que no están en Steam o cuando a
+   Steam le faltan datos: descripción (en español, o en inglés si no hay),
+   desarrollador, editor, fecha, géneros, PEGI/ESRB, **nota de Metacritic** y
+   portada. Si Wikidata conoce el AppID de Steam del juego, también se usa Steam.
+3. **SteamGridDB** (opcional): portadas, fondos, logos e iconos de casi
+   cualquier juego. Necesita una clave gratuita: créate una cuenta en
+   steamgriddb.com, copia la clave en *Preferencias → API* y pégala en
+   *Ajustes → Información de los juegos → Clave de SteamGridDB*.
+
+Solo se aceptan resultados cuyo nombre coincida con el del juego. Si sale el
+juego equivocado o no encuentra nada, usa **⋯ → Buscar información…** y escribe
+el nombre exacto.
+
+No se hace scraping de Google: lo prohíben sus condiciones, bloquea a los
+programas con captchas y dejaría de funcionar sin avisar.
+
+### Base de datos
+
+Todo se guarda en una base de datos SQLite,
+`%APPDATA%\Aurora Launcher\aurora.sqlite`, y las imágenes descargadas en
+`%APPDATA%\Aurora Launcher\cache\art`, así que después funciona sin internet:
+
+- `games`: tu biblioteca, con última partida, tiempo jugado y tu valoración.
+- `game_info`: descripción, géneros, notas, edad, capturas, fuentes y rutas de
+  las imágenes de cada juego.
+
+La información se refresca cada 30 días (los juegos no encontrados se
+reintentan a los 3 días). En *Ajustes → Información de los juegos* puedes
+**buscar la información que falta** o **actualizar todo** a mano. El archivo se
+puede abrir con cualquier visor de SQLite (por ejemplo DB Browser for SQLite).
 
 El tiempo jugado se cuenta para los juegos que el launcher abre directamente
 (`.exe` y accesos directos); los de Steam los cuenta Steam.
@@ -179,7 +205,8 @@ en `shell:startup`.
 src/
   main.js        proceso principal: ventana, lanzamiento de juegos, IPC
   scanner.js     detección de juegos, ejecutables, Steam y portadas
-  metadata.js    información de los juegos (tienda de Steam) con caché
+  metadata.js    información de los juegos (Steam, Wikidata/Wikipedia, SteamGridDB)
+  db.js          base de datos SQLite (biblioteca, estadísticas e información)
   config.js      configuración en %APPDATA%\Aurora Launcher\config.json
   preload.js     API segura para la interfaz
   renderer/

@@ -538,7 +538,8 @@ body.empty #rowWrap, body.empty #details, body.empty #hints { display: none; }
   font-size: 1.9vh;
   transition: background .2s, color .2s;
 }
-.btn-row b { font-weight: 600; }
+.btn-row { text-align: left; }
+.btn-row b { font-weight: 600; white-space: nowrap; }
 .btn-row b::after { content: "  ›"; color: var(--dim); }
 .btn-row.focus, .btn-row:hover { background: #fff; color: #0b0d12; }
 .btn-row.focus b::after { color: #0b0d12; }
