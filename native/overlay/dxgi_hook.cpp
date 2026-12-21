@@ -1,37 +1,15 @@
-// Barra rápida de Aurora dentro de juegos DirectX 11.
+// Barra dentro del juego: DirectX 10/11/12 (DXGI).
 //
-// Aurora carga esta DLL en el juego (solo en los juegos en los que lo activas).
-// La DLL engancha IDXGISwapChain::Present y, cuando la barra está abierta, dibuja
-// el último fotograma que Aurora dejó en la memoria compartida encima de la imagen
-// del juego, justo antes de mostrarla. El juego no pierde el foco ni sale de
-// pantalla completa. Cuando la barra está cerrada no se dibuja nada.
+// Engancha IDXGISwapChain::Present y Present1. Si la swapchain es de DirectX 11 se
+// dibuja aquí; si es de DirectX 12, en d3d12_render.cpp.
 
-#include "shared.h"
-#include "input_block.h"
-#include "MinHook.h"
+#include "overlay.h"
 
 #include <d3d11.h>
 #include <dxgi1_2.h>
 #include <d3dcompiler.h>
 
-namespace {
-
-typedef HRESULT(STDMETHODCALLTYPE* PresentFn)(IDXGISwapChain*, UINT, UINT);
-typedef HRESULT(STDMETHODCALLTYPE* Present1Fn)(IDXGISwapChain1*, UINT, UINT, const DXGI_PRESENT_PARAMETERS*);
-typedef HRESULT(WINAPI* CreateDevAndSwapFn)(IDXGIAdapter*, D3D_DRIVER_TYPE, HMODULE, UINT, const D3D_FEATURE_LEVEL*, UINT, UINT,
-                                            const DXGI_SWAP_CHAIN_DESC*, IDXGISwapChain**, ID3D11Device**, D3D_FEATURE_LEVEL*,
-                                            ID3D11DeviceContext**);
-typedef HRESULT(WINAPI* D3DCompileFn)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO*, ID3DInclude*, LPCSTR, LPCSTR, UINT, UINT,
-                                      ID3DBlob**, ID3DBlob**);
-
-PresentFn g_oPresent = nullptr;
-Present1Fn g_oPresent1 = nullptr;
-DWORD g_tlsDepth = TLS_OUT_OF_INDEXES;
-HMODULE g_module = nullptr;
-
-template <class T> void safeRelease(T*& p) { if (p) { p->Release(); p = nullptr; } }
-
-const char kShader[] =
+const char kAuroraShader[] =
   "cbuffer CB : register(b0) { float4 rect; float4 opts; };\n"
   "struct VSO { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; float lin : TEXCOORD1; };\n"
   "VSO vs_main(uint id : SV_VertexID) {\n"
@@ -51,6 +29,22 @@ const char kShader[] =
   "  }\n"
   "  return c;\n"
   "}\n";
+const size_t kAuroraShaderLen = sizeof(kAuroraShader) - 1;
+
+namespace {
+
+#define safeRelease aurora_release
+
+typedef HRESULT(STDMETHODCALLTYPE* PresentFn)(IDXGISwapChain*, UINT, UINT);
+typedef HRESULT(STDMETHODCALLTYPE* Present1Fn)(IDXGISwapChain1*, UINT, UINT, const DXGI_PRESENT_PARAMETERS*);
+typedef HRESULT(WINAPI* CreateDevAndSwapFn)(IDXGIAdapter*, D3D_DRIVER_TYPE, HMODULE, UINT, const D3D_FEATURE_LEVEL*, UINT, UINT,
+                                            const DXGI_SWAP_CHAIN_DESC*, IDXGISwapChain**, ID3D11Device**, D3D_FEATURE_LEVEL*,
+                                            ID3D11DeviceContext**);
+typedef HRESULT(WINAPI* D3DCompileFn)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO*, ID3DInclude*, LPCSTR, LPCSTR, UINT, UINT,
+                                      ID3DBlob**, ID3DBlob**);
+
+PresentFn g_oPresent[2] = {};
+Present1Fn g_oPresent1[2] = {};
 
 struct Renderer {
   ID3D11Device* dev = nullptr;
@@ -88,10 +82,10 @@ bool createResources(ID3D11Device* dev) {
   D3DCompileFn compile = dc ? (D3DCompileFn)GetProcAddress(dc, "D3DCompile") : nullptr;
   if (!compile) return false;
   ID3DBlob *vsb = nullptr, *psb = nullptr, *err = nullptr;
-  HRESULT hr = compile(kShader, sizeof(kShader) - 1, "aurora", nullptr, nullptr, "vs_main", "vs_4_0", 0, 0, &vsb, &err);
+  HRESULT hr = compile(kAuroraShader, kAuroraShaderLen, "aurora", nullptr, nullptr, "vs_main", "vs_4_0", 0, 0, &vsb, &err);
   safeRelease(err);
   if (FAILED(hr)) return false;
-  hr = compile(kShader, sizeof(kShader) - 1, "aurora", nullptr, nullptr, "ps_main", "ps_4_0", 0, 0, &psb, &err);
+  hr = compile(kAuroraShader, kAuroraShaderLen, "aurora", nullptr, nullptr, "ps_main", "ps_4_0", 0, 0, &psb, &err);
   safeRelease(err);
   if (FAILED(hr)) { safeRelease(vsb); return false; }
   hr = dev->CreateVertexShader(vsb->GetBufferPointer(), vsb->GetBufferSize(), nullptr, &R.vs);
@@ -274,27 +268,19 @@ DXGI_FORMAT rtvFormat(DXGI_FORMAT f, bool* linear) {
   }
 }
 
-void drawOverlay(IDXGISwapChain* sc) {
-  AuroraShm* s = aurora_shm();
-  if (!s) return;
-
+// Devuelve false si la swapchain no es de DirectX 11.
+bool drawD3D11(IDXGISwapChain* sc, AuroraShm* s) {
   ID3D11Device* dev = nullptr;
-  if (FAILED(sc->GetDevice(__uuidof(ID3D11Device), (void**)&dev)) || !dev) {
-    // DirectX 12 u otra API: aquí no se puede dibujar (Aurora usará la barra normal)
-    if (s->gamePid != GetCurrentProcessId() || s->api == AURORA_API_NONE) {
-      s->gamePid = GetCurrentProcessId();
-      s->error = AURORA_ERR_NOT_D3D11;
-    }
-    return;
-  }
+  if (FAILED(sc->GetDevice(__uuidof(ID3D11Device), (void**)&dev)) || !dev) return false;
 
   ID3D11Texture2D* bb = nullptr;
-  if (FAILED(sc->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&bb)) || !bb) { dev->Release(); return; }
+  if (FAILED(sc->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&bb)) || !bb) { dev->Release(); return true; }
   D3D11_TEXTURE2D_DESC bd;
   bb->GetDesc(&bd);
+  if (!aurora_target_ok(bd.Width, bd.Height)) { bb->Release(); dev->Release(); return true; }
   aurora_heartbeat(s, AURORA_API_D3D11, bd.Width, bd.Height, (uint32_t)bd.Format);
 
-  if (!aurora_visible(s)) { bb->Release(); dev->Release(); return; }
+  if (!aurora_visible(s)) { bb->Release(); dev->Release(); return true; }
 
   if (dev != R.dev) {
     if (!createResources(dev)) {
@@ -303,7 +289,7 @@ void drawOverlay(IDXGISwapChain* sc) {
     }
   }
   dev->Release();
-  if (R.broken) { bb->Release(); return; }
+  if (R.broken) { bb->Release(); return true; }
 
   ID3D11DeviceContext* ctx = nullptr;
   R.dev->GetImmediateContext(&ctx);
@@ -323,8 +309,7 @@ void drawOverlay(IDXGISwapChain* sc) {
     ID3D11RenderTargetView* rtv = nullptr;
     if (SUCCEEDED(R.dev->CreateRenderTargetView(bb, &rd, &rtv)) && rtv) {
       // la barra ocupa todo el alto, pegada a la izquierda (igual que en Aurora)
-      float pw = (float)R.frameW * ((float)bd.Height / (float)R.frameH);
-      if (pw > (float)bd.Width) pw = (float)bd.Width;
+      float pw = aurora_panel_width(bd.Width, bd.Height, R.frameW, R.frameH);
       float rect[8] = { -1.0f, 1.0f, -1.0f + 2.0f * pw / (float)bd.Width, -1.0f, linear ? 1.0f : 0.0f, 0, 0, 0 };
 
       static StateBackup b; // grande: mejor fuera de la pila del juego
@@ -367,47 +352,41 @@ void drawOverlay(IDXGISwapChain* sc) {
   }
   ctx->Release();
   bb->Release();
+  return true;
 }
 
-// evita dibujar dos veces si Present llama por dentro a Present1 (o al revés)
-struct Reentry {
-  bool outer;
-  Reentry() {
-    uintptr_t d = (uintptr_t)TlsGetValue(g_tlsDepth);
-    outer = d == 0;
-    TlsSetValue(g_tlsDepth, (void*)(d + 1));
-  }
-  ~Reentry() {
-    uintptr_t d = (uintptr_t)TlsGetValue(g_tlsDepth);
-    TlsSetValue(g_tlsDepth, (void*)(d ? d - 1 : 0));
-  }
-};
+void drawOverlay(IDXGISwapChain* sc) {
+  AuroraShm* s = aurora_shm();
+  if (!s) return;
+  if (drawD3D11(sc, s)) return;
+  if (aurora_d3d12_draw(sc, s)) return;
+  // DirectX 10 u otra cosa: aquí no se puede dibujar (Aurora usará la barra normal)
+  aurora_error(s, AURORA_ERR_UNSUPPORTED);
+}
 
+// N = 0: Present de la swapchain de prueba de DirectX 11; N = 1: el de DirectX 12 si es otro
+template <int N>
 HRESULT STDMETHODCALLTYPE hkPresent(IDXGISwapChain* sc, UINT sync, UINT flags) {
-  Reentry r;
+  AuroraReentry r;
   if (r.outer && !(flags & DXGI_PRESENT_TEST)) drawOverlay(sc);
-  return g_oPresent(sc, sync, flags);
+  return g_oPresent[N](sc, sync, flags);
 }
 
+template <int N>
 HRESULT STDMETHODCALLTYPE hkPresent1(IDXGISwapChain1* sc, UINT sync, UINT flags, const DXGI_PRESENT_PARAMETERS* p) {
-  Reentry r;
+  AuroraReentry r;
   if (r.outer && !(flags & DXGI_PRESENT_TEST)) drawOverlay(sc);
-  return g_oPresent1(sc, sync, flags, p);
+  return g_oPresent1[N](sc, sync, flags, p);
 }
 
 // Crea un dispositivo de prueba solo para saber dónde están Present y Present1 en dxgi.dll
 bool findPresent(void** present, void** present1) {
-  HMODULE d3d11 = GetModuleHandleW(L"d3d11.dll");
+  HMODULE d3d11 = LoadLibraryW(L"d3d11.dll"); // se queda cargada (los juegos DirectX 12 también la tienen)
   if (!d3d11) return false;
   CreateDevAndSwapFn create = (CreateDevAndSwapFn)GetProcAddress(d3d11, "D3D11CreateDeviceAndSwapChain");
   if (!create) return false;
 
-  WNDCLASSEXW wc = { sizeof(wc) };
-  wc.lpfnWndProc = DefWindowProcW;
-  wc.hInstance = g_module;
-  wc.lpszClassName = L"AuroraOverlayProbe";
-  RegisterClassExW(&wc);
-  HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"", WS_OVERLAPPEDWINDOW, 0, 0, 64, 64, nullptr, nullptr, wc.hInstance, nullptr);
+  HWND hwnd = aurora_probe_window();
   if (!hwnd) return false;
 
   DXGI_SWAP_CHAIN_DESC sd = {};
@@ -444,51 +423,38 @@ bool findPresent(void** present, void** present1) {
   safeRelease(ctx);
   safeRelease(dev);
   safeRelease(sc);
-  DestroyWindow(hwnd);
-  UnregisterClassW(wc.lpszClassName, wc.hInstance);
+  aurora_probe_window_destroy(hwnd);
   return ok;
 }
 
-DWORD WINAPI init(void*) {
-  // el juego puede cargar DirectX un poco después de abrir su ventana
-  for (int i = 0; i < 240 && !GetModuleHandleW(L"d3d11.dll"); i++) Sleep(500);
-  AuroraShm* s = nullptr;
-  for (int i = 0; i < 20 && !(s = aurora_shm()); i++) Sleep(1100);
-  if (!GetModuleHandleW(L"d3d11.dll")) {
-    if (s) { s->gamePid = GetCurrentProcessId(); s->error = AURORA_ERR_NO_D3D11; }
-    return 0;
-  }
-
-  void *present = nullptr, *present1 = nullptr;
-  if (!findPresent(&present, &present1)) {
-    if (s) { s->gamePid = GetCurrentProcessId(); s->error = AURORA_ERR_DUMMY_DEVICE; }
-    return 0;
-  }
-  MH_STATUS st = MH_Initialize();
-  if (st != MH_OK && st != MH_ERROR_ALREADY_INITIALIZED) return 0;
-  bool hooked = MH_CreateHook(present, (void*)&hkPresent, (void**)&g_oPresent) == MH_OK && MH_EnableHook(present) == MH_OK;
-  if (present1 && MH_CreateHook(present1, (void*)&hkPresent1, (void**)&g_oPresent1) == MH_OK) MH_EnableHook(present1);
-  if (!hooked) {
-    if (s) { s->gamePid = GetCurrentProcessId(); s->error = AURORA_ERR_HOOK; }
-    return 0;
-  }
-  aurora_input_block_start();
-  return 0;
-}
+bool g_d3d11Done = false;
+bool g_d3d12Done = false;
+void* g_present[2] = {};
+void* g_present1[2] = {};
 
 } // namespace
 
-BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved) {
-  if (reason == DLL_PROCESS_ATTACH) {
-    DisableThreadLibraryCalls(inst);
-    g_module = inst;
-    g_tlsDepth = TlsAlloc();
-    HANDLE t = CreateThread(nullptr, 0, init, nullptr, 0, nullptr);
-    if (t) CloseHandle(t);
-  } else if (reason == DLL_PROCESS_DETACH && !reserved) {
-    // descarga explícita (no al cerrar el juego): quitar los enganches
-    MH_DisableHook(MH_ALL_HOOKS);
-    MH_Uninitialize();
+bool aurora_dxgi_install(AuroraShm* s) {
+  if (!g_d3d11Done) {
+    void *present = nullptr, *present1 = nullptr;
+    if (!findPresent(&present, &present1)) {
+      aurora_error(s, AURORA_ERR_DUMMY_DEVICE);
+      return false; // se reintenta
+    }
+    g_d3d11Done = true;
+    g_present[0] = present;
+    g_present1[0] = present1;
+    if (aurora_hook(present, (void*)&hkPresent<0>, (void**)&g_oPresent[0])) aurora_add_hooks(s, AURORA_HOOK_DXGI);
+    else aurora_error(s, AURORA_ERR_HOOK);
+    if (present1) aurora_hook(present1, (void*)&hkPresent1<0>, (void**)&g_oPresent1[0]);
   }
-  return TRUE;
+  if (!g_d3d12Done && GetModuleHandleW(L"d3d12.dll")) {
+    void *present = nullptr, *present1 = nullptr;
+    g_d3d12Done = aurora_d3d12_install(s, &present, &present1);
+    // si la swapchain de DirectX 12 usa otras funciones, también se enganchan
+    if (present && present != g_present[0] && aurora_hook(present, (void*)&hkPresent<1>, (void**)&g_oPresent[1]))
+      aurora_add_hooks(s, AURORA_HOOK_DXGI12);
+    if (present1 && present1 != g_present1[0]) aurora_hook(present1, (void*)&hkPresent1<1>, (void**)&g_oPresent1[1]);
+  }
+  return g_d3d11Done && g_d3d12Done;
 }

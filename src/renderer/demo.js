@@ -102,6 +102,7 @@
     ingameInfo: async () => ({ platform: 'win32', available: true, vulkan: true, enabled: false, antiCheat: null }),
     setInGame: async (id, on) => { games.find((x) => x.id === id).inGameBar = on; return { ok: true, enabled: on }; },
     openInGameLog: async () => false,
+    setBarFocus: async (id, on) => { games.find((x) => x.id === id).barFocus = on; return { ok: true, enabled: on }; },
     launch: async (id) => {
       await delay(300);
       games.find((x) => x.id === id).lastPlayed = Date.now();

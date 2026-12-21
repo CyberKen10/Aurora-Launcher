@@ -4,7 +4,7 @@
 #   cmake -S native/overlay -B native/build32 -A Win32 && cmake --build native/build32 --config Release
 #
 # Genera en native/bin:
-#   aurora_overlay64.dll / aurora_overlay32.dll  DLL para juegos DirectX 11
+#   aurora_overlay64.dll / aurora_overlay32.dll  DLL para juegos DirectX 9/11/12 y OpenGL
 #   aurora_inject64.exe  / aurora_inject32.exe   carga esa DLL en el juego
 #   aurora_vk64.dll                              capa de Vulkan (solo 64 bits)
 #
@@ -48,9 +48,9 @@ add_library(minhook STATIC
   ${THIRD_PARTY}/minhook/src/hde/hde64.c)
 target_include_directories(minhook PUBLIC ${THIRD_PARTY}/minhook/include)
 
-add_library(aurora_overlay SHARED d3d11_overlay.cpp input_block.cpp)
+add_library(aurora_overlay SHARED main.cpp dxgi_hook.cpp d3d12_render.cpp d3d9_hook.cpp gl_hook.cpp input_block.cpp)
 set_target_properties(aurora_overlay PROPERTIES OUTPUT_NAME "aurora_overlay${BITS}" PREFIX "")
-target_link_libraries(aurora_overlay PRIVATE minhook)
+target_link_libraries(aurora_overlay PRIVATE minhook gdi32 user32)
 
 add_executable(aurora_inject inject.cpp)
 set_target_properties(aurora_inject PROPERTIES OUTPUT_NAME "aurora_inject${BITS}")
@@ -80,9 +80,9 @@ endif()
 option(AURORA_TESTS "Compilar las pruebas" OFF)
 if(AURORA_TESTS)
   add_executable(fake_aurora ../tests/fake_aurora.cpp)
-  add_executable(d3d11_game ../tests/d3d11_game.cpp)
-  target_link_libraries(d3d11_game PRIVATE d3d11)
-  foreach(t fake_aurora d3d11_game)
+  add_executable(gfx_game ../tests/gfx_game.cpp)
+  target_link_libraries(gfx_game PRIVATE d3d11 d3d12 dxgi d3d9 opengl32 gdi32)
+  foreach(t fake_aurora gfx_game)
     set_target_properties(${t} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests"
       RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/tests" RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/tests")
     if(NOT MSVC)

@@ -25,7 +25,8 @@ int main(int argc, char** argv) {
   fflush(stdout);
   int secs = argc > 1 ? atoi(argv[1]) : 30;
   for (int i = 0; i < secs * 10; i++) { s->auroraTick = GetTickCount(); Sleep(100); }
-  printf("juego: pid=%u api=%u error=%u dibujado=%u imagen=%ux%u formato=%u\n", s->gamePid, s->api, s->error, s->drawnSeq,
-         s->backWidth, s->backHeight, s->format);
+  printf("juego: pid=%u api=%u error=%u dibujado=%u imagen=%ux%u formato=%u enganches=0x%x mando=%s\n", s->gamePid, s->api,
+         s->error, s->drawnSeq, s->backWidth, s->backHeight, s->format, s->hooks,
+         s->inputTick && GetTickCount() - s->inputTick < 3000 ? "sí" : "no");
   return 0;
 }

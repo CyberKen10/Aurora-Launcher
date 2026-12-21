@@ -1,8 +1,9 @@
 // Memoria compartida entre Aurora Launcher y el juego.
 //
 // Aurora dibuja la barra rápida (sin ventana) y deja aquí cada fotograma en BGRA
-// con alfa premultiplicado. La DLL de DirectX 11 o la capa de Vulkan, ya dentro
-// del juego, la copia encima de la imagen del juego justo antes de mostrarla.
+// con alfa premultiplicado. La DLL de la barra (DirectX 9/11/12 y OpenGL) o la capa
+// de Vulkan, ya dentro del juego, la copia encima de la imagen del juego justo
+// antes de mostrarla.
 // Si Aurora no está abierto, la memoria no existe y no se dibuja nada.
 //
 // La misma estructura está descrita en src/ingame.js: si cambias algo, cámbialo
@@ -22,20 +23,37 @@
 
 #define AURORA_SHM_NAME L"Local\\AuroraLauncherOverlay"
 #define AURORA_SHM_MAGIC 0x4F525541u /* 'AURO' */
-#define AURORA_SHM_VERSION 1u
+#define AURORA_SHM_VERSION 2u
 #define AURORA_SHM_HEADER 4096u
 #define AURORA_SHM_PIXELS (32u * 1024u * 1024u)
 #define AURORA_SHM_SIZE (AURORA_SHM_HEADER + AURORA_SHM_PIXELS)
 
-enum AuroraApi { AURORA_API_NONE = 0, AURORA_API_D3D11 = 1, AURORA_API_VULKAN = 2 };
+enum AuroraApi {
+  AURORA_API_NONE = 0, AURORA_API_D3D11 = 1, AURORA_API_VULKAN = 2,
+  AURORA_API_D3D12 = 3, AURORA_API_D3D9 = 4, AURORA_API_OPENGL = 5
+};
 enum AuroraError {
   AURORA_ERR_NONE = 0,
-  AURORA_ERR_NO_D3D11 = 1,     // el juego no ha cargado d3d11.dll
-  AURORA_ERR_NOT_D3D11 = 2,    // la cadena de intercambio no es de DirectX 11 (DirectX 12, p. ej.)
+  AURORA_ERR_NO_API = 1,       // el juego no ha cargado DirectX ni OpenGL
+  AURORA_ERR_UNSUPPORTED = 2,  // dibuja con una API que no se puede usar (DirectX 10, p. ej.)
   AURORA_ERR_DUMMY_DEVICE = 3, // no se pudo crear el dispositivo de prueba para enganchar Present
-  AURORA_ERR_HOOK = 4,         // MinHook no pudo enganchar Present
+  AURORA_ERR_HOOK = 4,         // MinHook no pudo enganchar el dibujado
   AURORA_ERR_SHADER = 5,       // no se pudieron crear los recursos de dibujo
-  AURORA_ERR_VK_USAGE = 6      // la swapchain de Vulkan no permite copiar encima
+  AURORA_ERR_VK_USAGE = 6,     // la swapchain de Vulkan no permite copiar encima
+  AURORA_ERR_D3D12_QUEUE = 7   // aún no se sabe en qué cola de DirectX 12 dibuja el juego
+};
+
+// Qué se ha enganchado dentro del juego (campo hooks; para el registro de Aurora)
+enum AuroraHooks {
+  AURORA_HOOK_DXGI = 1u << 0,       // Present de DXGI (DirectX 10/11/12)
+  AURORA_HOOK_DXGI12 = 1u << 1,     // Present de una swapchain de DirectX 12 (si es otra función)
+  AURORA_HOOK_D3D12_EXEC = 1u << 2, // ExecuteCommandLists (para saber la cola de DirectX 12)
+  AURORA_HOOK_D3D9 = 1u << 3,
+  AURORA_HOOK_OPENGL = 1u << 4,
+  AURORA_HOOK_XINPUT = 1u << 5,
+  AURORA_HOOK_DINPUT = 1u << 6,
+  AURORA_HOOK_Q_SWAPCHAIN = 1u << 7, // cola de DirectX 12 sacada de la swapchain
+  AURORA_HOOK_Q_EXEC = 1u << 8       // cola de DirectX 12 sacada de ExecuteCommandLists
 };
 
 #pragma pack(push, 4)
@@ -57,13 +75,27 @@ typedef struct AuroraShm {
   volatile uint32_t backHeight;  // 56
   volatile uint32_t format;      // 60  juego: formato (DXGI_FORMAT o VkFormat)
   volatile uint32_t auroraTick;  // 64  Aurora: GetTickCount() mientras la barra está abierta
+  volatile uint32_t inputTick;   // 68  juego: GetTickCount(); el bloqueo del mando está cargado
+  volatile uint32_t hooks;       // 72  juego: AuroraHooks
 } AuroraShm;
 #pragma pack(pop)
 
 // La barra se dibuja solo si Aurora sigue vivo: si se cierra o se cuelga con la
 // barra abierta, a los 3 s el juego vuelve a la normalidad (y recupera el mando).
-static inline int aurora_visible(AuroraShm* s) {
-  return s && s->visible && (uint32_t)(GetTickCount() - s->auroraTick) < 3000u;
+static inline int aurora_alive(AuroraShm* s) {
+  return s && (uint32_t)(GetTickCount() - s->auroraTick) < 3000u;
+}
+static inline int aurora_visible(AuroraShm* s) { return s && s->visible && aurora_alive(s); }
+// El juego no recibe el mando: con la barra dentro del juego y también con la barra
+// normal (ventana encima) si la DLL está cargada pero no puede dibujar.
+static inline int aurora_input_blocked(AuroraShm* s) { return s && s->blockInput && aurora_alive(s); }
+
+static inline void aurora_add_hooks(AuroraShm* s, uint32_t bits) {
+#ifdef _WIN32
+  if (s) InterlockedOr((volatile LONG*)&s->hooks, (LONG)bits);
+#else
+  if (s) s->hooks |= bits;
+#endif
 }
 
 static inline uint8_t* aurora_pixels(AuroraShm* s) { return (uint8_t*)s + AURORA_SHM_HEADER; }
@@ -92,6 +124,7 @@ static inline AuroraShm* aurora_shm(void) {
 
 // Marca que el juego está dibujando (Aurora lo usa para saber si la barra puede ir dentro).
 static inline void aurora_heartbeat(AuroraShm* s, uint32_t api, uint32_t w, uint32_t h, uint32_t fmt) {
+  if (s->api != api && s->error) s->error = AURORA_ERR_NONE;
   s->gamePid = GetCurrentProcessId();
   s->api = api;
   s->backWidth = w;

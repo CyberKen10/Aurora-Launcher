@@ -37,7 +37,9 @@ Cada cambio que se sube a `main` se compila solo y se publica en
   cambia con un fundido y un zoom lento a la imagen del juego.
 - **Lanzamiento con animación**: la interfaz se desvanece, el fondo se acerca,
   aparece la imagen del juego a pantalla completa con su logo y un indicador de
-  carga, y luego funde a negro y el launcher se minimiza.
+  carga, y luego funde a negro y el launcher se minimiza y le pasa el foco al
+  juego (si el juego se minimizó al abrirse detrás de Aurora, lo vuelve a poner
+  delante a pantalla completa).
 - **Vuelta al inicio**: al cerrar el juego, el launcher vuelve al frente con
   una animación y el juego pasa a ser el primero de la fila.
 - **Biblioteca** con todos los juegos y búsqueda (empieza a escribir en el inicio).
@@ -181,7 +183,7 @@ puede abrir con cualquier visor de SQLite (por ejemplo DB Browser for SQLite).
 El tiempo jugado se cuenta para los juegos que el launcher abre directamente
 (`.exe` y accesos directos); los de Steam los cuenta Steam.
 
-## Barra dentro del juego (DirectX 11 y Vulkan)
+## Barra dentro del juego (DirectX 9, 11 y 12, OpenGL y Vulkan)
 
 Normalmente la barra rápida es una ventana que se pone encima del juego. Con
 algunos juegos eso no basta: en **pantalla completa exclusiva** Windows no deja
@@ -196,23 +198,33 @@ Cómo funciona:
 
 - Aurora dibuja la barra sin ventana y le pasa cada fotograma al juego por una
   memoria compartida. Dentro del juego:
-  - **DirectX 11** (la mayoría de juegos de PC, también de Steam): Aurora carga
-    en el juego una DLL pequeña (`aurora_overlay64.dll` o `32`) que pinta la barra
+  - **DirectX 9, 11 y 12 y OpenGL** (también juegos de Steam): Aurora carga en el
+    juego una DLL pequeña (`aurora_overlay64.dll` o `32`) que pinta la barra
     encima de cada imagen justo antes de mostrarla, igual que hacen el overlay de
-    Steam, Discord o RivaTuner.
+    Steam, Discord o RivaTuner. En DirectX 12 se dibuja en la misma cola de la
+    tarjeta gráfica que usa el juego; en DirectX 9 y OpenGL se guarda y se
+    devuelve todo el estado del juego.
   - **Vulkan**: una capa de Vulkan registrada solo para tu usuario, que solo se
     activa en los juegos que **abre Aurora** con la opción encendida (no en los
     que abre Steam por su cuenta).
 - El juego **no pierde el foco**, no sale de pantalla completa, no se minimiza y
   sigue funcionando debajo. Mientras la barra está abierta el juego no recibe
-  el mando (para que no saltes ni dispares al moverte por la barra).
+  el mando (XInput y DirectInput), para que no saltes ni dispares al moverte por
+  la barra. Si el juego tiene la DLL pero no se puede dibujar dentro (DirectX 10,
+  p. ej.), se usa la barra normal por encima y el mando también se bloquea.
 - Si Aurora se cierra o se cuelga con la barra abierta, a los 3 segundos el
   juego vuelve a la normalidad.
-- Si el juego no es DirectX 11 ni Vulkan (DirectX 12, DirectX 9, OpenGL…), o
-  no se puede, se usa la barra normal por encima.
-- **Nunca se activa en juegos con antitrampas** (Easy Anti-Cheat, BattlEye,
-  Vanguard, etc.): Aurora lo detecta en la carpeta del juego y no lo permite,
+- Si no se puede (DirectX 10 u 8, Vulkan abierto desde Steam…), se usa la barra
+  normal por encima.
+- **Nunca se activa en juegos con antitrampas** (EA Javelin, como en EA Sports FC;
+  Easy Anti-Cheat, BattlEye, Vanguard, etc.): Aurora lo busca en la carpeta del
+  juego, junto a su ejecutable y entre los programas en marcha, y no lo permite,
   porque meter algo dentro de esos juegos puede suponer un baneo.
+- En esos juegos puedes activar **Quitar el mando al juego con la barra** en sus
+  opciones: la barra normal se queda con el foco, así que la mayoría de juegos
+  dejan de leer el mando mientras está abierta. Algunos juegos a pantalla
+  completa se minimizan al perder el foco; al cerrar la barra Aurora los vuelve a
+  poner delante.
 - Si el juego se ejecuta como administrador, Aurora también tiene que ejecutarse
   como administrador para poder meter la barra.
 - Algunos antivirus (Windows Defender incluido) pueden avisar del inyector
@@ -312,10 +324,12 @@ src/
     ambient.js   fondo animado y animación de arranque
     demo.js      modo demo cuando se abre fuera de Electron
 native/
-  overlay/       barra dentro del juego (C++): DLL de DirectX 11, capa de Vulkan,
-                 inyector y bloqueo del mando; se compila con CMake en GitHub Actions
-  tests/         pruebas automáticas: "juego" DirectX 11 en Windows (con el inyector
-                 real) y "juego" Vulkan en Linux (lavapipe + capa de validación)
+  overlay/       barra dentro del juego (C++): DLL de DirectX 9/11/12 y OpenGL, capa
+                 de Vulkan, inyector y bloqueo del mando; se compila con CMake en
+                 GitHub Actions
+  tests/         pruebas automáticas: "juegos" DirectX 9/11/12 y OpenGL en Windows
+                 (con el inyector real) y "juego" Vulkan en Linux (lavapipe + capa
+                 de validación)
   third_party/   MinHook (licencia BSD 2 cláusulas)
 ```
 

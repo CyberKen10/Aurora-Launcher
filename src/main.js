@@ -13,6 +13,7 @@ const { extractIcon } = require('./exeicon');
 const xinput = require('./xinput');
 const ingame = require('./ingame');
 const gamectl = require('./gamectl');
+const winfocus = require('./winfocus');
 
 const WINDOWED = process.argv.includes('--windowed');
 const AUDIO_EXT = ['.mp3', '.ogg', '.wav', '.m4a', '.flac', '.aac', '.opus', '.webm'];
@@ -126,6 +127,7 @@ function publicGame(g) {
     logo: toMediaUrl(own.logo),
     hidden: !!ov.hidden,
     inGameBar: !!ov.inGameBar,
+    barFocus: !!ov.barFocus,
     lastPlayed: st.last_played || 0,
     // incluye la partida en curso
     playtime: (st.playtime_ms || 0) + (current && current.id === g.id && !current.ended ? Date.now() - current.startedAt : 0),
@@ -410,10 +412,15 @@ function setCurrent(c) {
   if (inGameEnabled(c.id)) attachInGame(c).catch((e) => inGameLog(`error: ${e && e.message}`));
 }
 
-// ---------- Barra dentro del juego (DirectX 11 / Vulkan) ----------
+// ---------- Barra dentro del juego (DirectX 9/11/12, OpenGL y Vulkan) ----------
 
 function inGameEnabled(id) {
   return ingame.supported() && !!(config.get().overrides[id] || {}).inGameBar;
+}
+
+/** Barra normal que se queda con el foco (el juego deja de recibir el mando). */
+function barFocusEnabled(id) {
+  return process.platform === 'win32' && !!(config.get().overrides[id] || {}).barFocus;
 }
 
 function inGameLogFile() {
@@ -433,9 +440,9 @@ function inGameLog(msg) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
- * Cuando el juego abre su ventana, carga en él la DLL de la barra (DirectX 11).
- * Si el juego es Vulkan y lo abrió Aurora, la capa ya está dentro y solo se espera
- * a que empiece a dibujar. Nunca se hace en juegos con sistema antitrampas.
+ * Cuando el juego abre su ventana, carga en él la DLL de la barra (DirectX 9/11/12 y
+ * OpenGL). Si el juego es Vulkan y lo abrió Aurora, la capa ya está dentro y solo se
+ * espera a que empiece a dibujar. Nunca se hace en juegos con sistema antitrampas.
  */
 async function attachInGame(c) {
   const name = (games.find((g) => g.id === c.id) || {}).name || c.id;
@@ -451,7 +458,7 @@ async function attachInGame(c) {
     if (current !== c || c.ended) return;
     const st = ingame.status();
     if (st && st.live) {
-      inGameLog(`"${name}": barra dentro del juego lista (${st.api}, ${st.resolution || 'resolución desconocida'}, proceso ${st.pid})`);
+      inGameLog(`"${name}": barra dentro del juego lista (${st.api}, ${st.resolution || 'resolución desconocida'}, proceso ${st.pid}${hooksText(st)})`);
       return;
     }
     const target = (await gamectl.processes(c)).find((p) => p.window && !tried.has(p.pid));
@@ -460,6 +467,13 @@ async function attachInGame(c) {
     await sleep(2000); // que el juego termine de preparar los gráficos
     const st2 = ingame.status();
     if (st2 && st2.live) continue;
+    // última comprobación de antitrampas: junto al ejecutable que se va a tocar y en marcha
+    const acExe = target.path ? ingame.antiCheat(path.dirname(target.path)) : null;
+    const acRun = acExe ? null : await gamectl.runningAntiCheat();
+    if (acExe || acRun) {
+      inGameLog(`"${name}": ${acExe ? `tiene ${acExe}` : `hay un antitrampas en marcha (${acRun})`}; por seguridad la barra irá por encima, no dentro`);
+      return;
+    }
     const r = await ingame.inject(target.pid);
     if (!r.ok) {
       inGameLog(`"${name}": no se pudo cargar en el proceso ${target.pid}: ${r.message}`);
@@ -473,11 +487,57 @@ async function attachInGame(c) {
       const s3 = ingame.status();
       if (s3 && s3.live) break;
       if (s3 && s3.error && s3.pid === target.pid) {
-        inGameLog(`"${name}": no se puede dibujar dentro del proceso ${target.pid}: ${s3.error}. Se usará la barra por encima.`);
+        inGameLog(`"${name}": no se puede dibujar dentro del proceso ${target.pid}: ${s3.error}. Se usará la barra por encima${s3.inputLive ? ' (el juego no recibirá el mando mientras esté abierta)' : ''}${hooksText(s3)}.`);
         break;
       }
     }
   }
+}
+
+function hooksText(st) {
+  return st && st.hooks && st.hooks.length ? `; enganchado: ${st.hooks.join(', ')}` : '';
+}
+
+/** Procesos con ventana del juego (para ponerlo delante). */
+async function gameWindowPids(c) {
+  if (!c || process.platform !== 'win32') return [];
+  return (await gamectl.processes(c)).filter((p) => p.window).map((p) => p.pid);
+}
+
+/** Pone delante el juego (restaurándolo si se minimizó). */
+async function focusGame(c) {
+  const pids = await gameWindowPids(c);
+  return pids.length ? winfocus.focusProcesses(pids) : 'none';
+}
+
+/**
+ * Al abrir un juego: Aurora se aparta y le pasa el foco al juego. Durante unos
+ * segundos, si el juego se minimiza solo (pasa con juegos a pantalla completa que
+ * arrancan detrás de Aurora) y nadie más tiene el foco, se vuelve a poner delante.
+ */
+let focusWatch = null;
+async function watchGameFocus(c) {
+  const token = {};
+  focusWatch = token;
+  const until = Date.now() + 25000;
+  let first = true;
+  while (focusWatch === token && Date.now() < until && current === c && !c.ended) {
+    // el usuario ha vuelto a Aurora o ha abierto la barra: no se le quita el foco
+    if (overlayVisible() || (win && win.isVisible() && !win.isMinimized() && win.isFocused())) break;
+    const pids = await gameWindowPids(c);
+    if (focusWatch !== token) break;
+    if (pids.length) {
+      if (first) {
+        first = false;
+        const r = winfocus.focusProcesses(pids);
+        if (r === 'restored') inGameLog(`"${c.id}": el juego se había minimizado al abrirse; se ha vuelto a poner delante`);
+      } else if (winfocus.isMinimized(pids) && winfocus.focusIsFree()) {
+        winfocus.focusProcesses(pids);
+      }
+    }
+    await sleep(first ? 800 : 1500);
+  }
+  if (focusWatch === token) focusWatch = null;
 }
 
 // ---------- Barra rápida (botón central del mando) ----------
@@ -508,7 +568,7 @@ function createOverlay() {
   overlay.setAlwaysOnTop(true, 'screen-saver');
   overlay.loadFile(path.join(__dirname, 'overlay', 'overlay.html'));
   overlay.on('closed', () => { overlay = null; });
-  overlay.on('blur', () => { if (overlay && overlay.isVisible() && !overlay.webContents.isDevToolsOpened()) hideOverlay(); });
+  overlay.on('blur', () => { if (overlay && overlay.isVisible() && !overlay.webContents.isDevToolsOpened()) hideOverlay({ toGame: false }); });
 }
 
 // Barra dibujada sin ventana para meterla dentro del juego
@@ -636,8 +696,12 @@ function overlayState() {
   };
 }
 
+let overlayBlocksInput = false; // la DLL del juego le quita el mando mientras la barra está abierta
+let overlayTookFocus = false;   // la barra se quedó con el foco (opción del juego)
+
 function showOverlay() {
   clearTimeout(overlayHideTimer);
+  focusWatch = null;
   overlayFromLauncher = !!(win && win.isFocused());
   if (!overlayFromLauncher && inGameReady()) {
     // dentro del juego: ninguna ventana, el juego ni se entera
@@ -651,14 +715,23 @@ function showOverlay() {
   // y no puede recibir el foco: así el juego nunca se entera de que está ahí.
   const b = display.bounds;
   overlay.setBounds(overlayFromLauncher ? b : { x: b.x, y: b.y, width: Math.round(Math.min(b.height * 0.6, b.width * 0.42)), height: b.height });
-  overlay.setFocusable(overlayFromLauncher);
+  // Encima de un juego: si tiene la DLL de la barra, ella le quita el mando; si no y
+  // el juego tiene activada la opción, la barra se queda con el foco para quitárselo.
+  const c = !overlayFromLauncher && current && !current.ended ? current : null;
+  const st = c && inGameEnabled(c.id) ? ingame.status() : null;
+  overlayBlocksInput = !!(st && st.inputLive);
+  if (overlayBlocksInput) ingame.setBlockInput(true);
+  overlayTookFocus = !!(c && !overlayBlocksInput && barFocusEnabled(c.id));
+  overlay.setFocusable(overlayFromLauncher || overlayTookFocus);
   const send = () => overlay && overlay.webContents.send('overlay-open', overlayState());
   if (overlay.webContents.isLoading()) overlay.webContents.once('did-finish-load', send);
   else send();
   overlay.setAlwaysOnTop(true, 'screen-saver');
-  if (overlayFromLauncher) {
+  if (overlayFromLauncher || overlayTookFocus) {
     overlay.show();
     overlay.focus();
+    // el mando no cuenta para Windows como "usar el equipo": hay que forzar el foco
+    if (overlayTookFocus) winfocus.focusNative(overlay.getNativeWindowHandle());
   } else {
     // Encima del juego SIN quitarle el foco: si el juego pierde el foco, muchos
     // salen de pantalla completa o se minimizan. El mando llega por XInput.
@@ -698,17 +771,22 @@ function checkCurrentGame() {
   }
 }
 
-function hideOverlay() {
+function hideOverlay({ toGame = true } = {}) {
   if (inGameShown) { hideInGame(); return; }
   if (!overlay || !overlay.isVisible()) return;
   overlay.webContents.send('overlay-close');
   xinput.setNavigation(false);
   win && win.webContents.send('overlay-visible', false);
+  if (overlayBlocksInput) { overlayBlocksInput = false; ingame.setBlockInput(false); }
+  const giveBack = overlayTookFocus && toGame ? current : null;
+  overlayTookFocus = false;
   overlayHideTimer = setTimeout(() => {
     if (!overlay) return;
     overlay.hide();
     // si se abrió desde el launcher, el foco vuelve a él (no a un juego en segundo plano)
     if (overlayFromLauncher && win && win.isVisible() && !win.isMinimized()) win.focus();
+    // la barra le quitó el foco al juego: se le devuelve (y se restaura si se minimizó)
+    if (giveBack && current === giveBack) focusGame(giveBack).catch(() => {});
   }, 220);
 }
 
@@ -739,15 +817,15 @@ async function overlayAction({ act, id }) {
   if (act === 'resume') {
     hideOverlay();
   } else if (act === 'home') {
-    hideOverlay();
+    hideOverlay({ toGame: false });
     bringToFront();
   } else if (act === 'close') {
-    hideOverlay();
+    hideOverlay({ toGame: false });
     await closeCurrentGame();
     bringToFront();
     win && win.webContents.send('game-exited', { id: null, closed: true });
   } else if (act === 'launch' && id) {
-    hideOverlay();
+    hideOverlay({ toGame: false });
     if (current && current.id === id && !current.ended) return;
     // primero se cierra el juego anterior (aunque ya no se estuviera siguiendo)
     if (current || lastLaunch) await closeCurrentGame();
@@ -1041,6 +1119,21 @@ function registerIpc() {
   });
 
   ipcMain.handle('minimize', () => win && win.minimize());
+  // el juego ya tiene ventana: Aurora se aparta y le pasa el foco
+  ipcMain.handle('game-started', (_e, id) => {
+    if (win) win.minimize();
+    const c = current && current.id === id && !current.ended ? current : null;
+    if (c) watchGameFocus(c).catch(() => {});
+    return true;
+  });
+  ipcMain.handle('set-bar-focus', (_e, id, on) => {
+    if (!games.some((g) => g.id === id)) return { ok: false, message: 'Juego no encontrado' };
+    config.update((c) => {
+      c.overrides[id] = { ...(c.overrides[id] || {}) };
+      if (on) c.overrides[id].barFocus = true; else delete c.overrides[id].barFocus;
+    });
+    return { ok: true, enabled: !!on };
+  });
   ipcMain.handle('quit', () => app.quit());
 }
 

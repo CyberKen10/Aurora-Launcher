@@ -29,6 +29,8 @@ contextBridge.exposeInMainWorld('aurora', {
   ingameInfo: (id) => ipcRenderer.invoke('ingame-info', id),
   setInGame: (id, on) => ipcRenderer.invoke('set-ingame', id, on),
   openInGameLog: () => ipcRenderer.invoke('open-ingame-log'),
+  setBarFocus: (id, on) => ipcRenderer.invoke('set-bar-focus', id, on),
+  gameStarted: (id) => ipcRenderer.invoke('game-started', id),
   waitGameWindow: (id) => ipcRenderer.invoke('wait-game-window', id),
   cancelWait: (id) => ipcRenderer.invoke('cancel-wait', id),
   onLaunchProgress: on('launch-progress'),

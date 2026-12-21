@@ -5,11 +5,14 @@
  *
  * En vez de poner una ventana encima del juego, Aurora dibuja la barra sin ventana
  * (offscreen) y deja cada fotograma en una memoria compartida. Dentro del juego:
- *  - DirectX 11: una DLL (aurora_overlay64/32.dll) que Aurora carga en el proceso
- *    del juego y que engancha Present para pintar la barra encima de cada imagen.
+ *  - DirectX 9, 11 y 12 y OpenGL: una DLL (aurora_overlay64/32.dll) que Aurora carga
+ *    en el proceso del juego y que engancha la función que muestra cada imagen
+ *    (Present, SwapBuffers…) para pintar la barra encima.
  *  - Vulkan: una capa de Vulkan (aurora_vk64.dll) registrada en Windows que solo se
  *    activa en los juegos que Aurora abre con la opción encendida (AURORA_OVERLAY=1).
  * Así el juego no pierde el foco, no sale de pantalla completa y no se minimiza.
+ * Mientras la barra está abierta la DLL también le quita el mando al juego (XInput y
+ * DirectInput), incluso si no puede dibujar dentro y se usa la barra normal.
  *
  * Los programas nativos están en native/overlay (se compilan en GitHub Actions).
  * La estructura de la memoria compartida está descrita en native/overlay/shared.h.
@@ -21,7 +24,7 @@ const { execFile } = require('child_process');
 
 const SHM_NAME = 'Local\\AuroraLauncherOverlay';
 const MAGIC = 0x4f525541;
-const VERSION = 1;
+const VERSION = 2;
 const HEADER = 4096;
 const PIXELS = 32 * 1024 * 1024;
 const SIZE = HEADER + PIXELS;
@@ -29,25 +32,36 @@ const SIZE = HEADER + PIXELS;
 const OFF = {
   magic: 0, version: 4, visible: 8, blockInput: 12, seq: 16, width: 20, height: 24, stride: 28,
   gamePid: 32, api: 36, presentTick: 40, drawnSeq: 44, error: 48, backWidth: 52, backHeight: 56, format: 60,
-  auroraTick: 64
+  auroraTick: 64, inputTick: 68, hooks: 72
 };
-const API = { 0: null, 1: 'DirectX 11', 2: 'Vulkan' };
+const HEADER_USED = 76;
+const API = { 0: null, 1: 'DirectX 11', 2: 'Vulkan', 3: 'DirectX 12', 4: 'DirectX 9', 5: 'OpenGL' };
 const ERRORS = {
-  1: 'el juego no usa DirectX 11',
-  2: 'el juego usa DirectX 12 u otra versión de DirectX',
+  1: 'el juego no ha cargado DirectX ni OpenGL (¿usa Vulkan desde Steam u otro lanzador?)',
+  2: 'el juego usa una versión de DirectX que no se puede usar (DirectX 10 u 8)',
   3: 'no se pudo preparar DirectX en el juego',
   4: 'no se pudo enganchar el dibujado del juego',
   5: 'no se pudieron crear los recursos de dibujo',
-  6: 'la imagen de Vulkan del juego no admite dibujar encima'
+  6: 'la imagen de Vulkan del juego no admite dibujar encima',
+  7: 'aún no se sabe en qué cola de DirectX 12 dibuja el juego'
 };
+const HOOKS = [
+  [1, 'DXGI'], [2, 'DXGI (DirectX 12)'], [4, 'colas de DirectX 12'], [8, 'DirectX 9'], [16, 'OpenGL'],
+  [32, 'XInput'], [64, 'DirectInput'], [128, 'cola de la swapchain'], [256, 'cola de ExecuteCommandLists']
+];
 
 // Carpetas o archivos de sistemas antitrampas: en esos juegos nunca se mete nada
+// (el último es genérico: cualquier cosa que se llame "anticheat")
 const ANTICHEAT = [
+  [/^eaanticheat|^ea ?anti.?cheat|javelin/i, 'EA Javelin Anticheat'], [/^neac|^netease.?anti/i, 'NetEase Anti-Cheat'],
+  [/^blackcipher/i, 'BlackCipher'], [/^hshield|^hackshield|^ahnlab/i, 'AhnLab HackShield'],
+  [/^tenprotect|^tersafe|^tp3helper/i, 'Tencent ACE'], [/^denuvo.?anti.?cheat|^denuvo-ac/i, 'Denuvo Anti-Cheat'],
   [/^easyanticheat/i, 'Easy Anti-Cheat'], [/^battleye$|^be(service|launcher)/i, 'BattlEye'],
   [/^vanguard$|^vgk\.sys$|^vgc\.exe$/i, 'Riot Vanguard'], [/^punkbuster$|^pbsvc/i, 'PunkBuster'],
   [/^gameguard$|^nprotect/i, 'nProtect GameGuard'], [/^xigncode/i, 'XIGNCODE3'], [/^mhyprot/i, 'mhyprot'],
   [/^equ8/i, 'EQU8'], [/^anticheatexpert|^ace-base|^sguard/i, 'Anti-Cheat Expert'], [/^faceit/i, 'FACEIT'],
-  [/^eac_launcher|^start_protected_game\.exe$/i, 'Easy Anti-Cheat'], [/^ricochet/i, 'Ricochet'], [/^wellbia|^uncheater/i, 'XIGNCODE3']
+  [/^eac_launcher|^start_protected_game\.exe$/i, 'Easy Anti-Cheat'], [/^ricochet/i, 'Ricochet'], [/^wellbia|^uncheater/i, 'XIGNCODE3'],
+  [/anti.?cheat/i, 'un sistema antitrampas']
 ];
 
 let backend = null; // { base (BigInt), put(addr, buf, n), get(buf, addr, n), tick() }
@@ -111,10 +125,10 @@ function _useBackend(b) {
 }
 
 function initHeader() {
-  const h = Buffer.alloc(68);
+  const h = Buffer.alloc(HEADER_USED);
   h.writeUInt32LE(MAGIC, OFF.magic);
   h.writeUInt32LE(VERSION, OFF.version);
-  backend.put(backend.base, h, 68);
+  backend.put(backend.base, h, HEADER_USED);
 }
 
 function write32(off, v) {
@@ -124,8 +138,8 @@ function write32(off, v) {
 }
 
 function header() {
-  const b = Buffer.alloc(68);
-  backend.get(b, backend.base, 68);
+  const b = Buffer.alloc(HEADER_USED);
+  backend.get(b, backend.base, HEADER_USED);
   const o = {};
   for (const [k, off] of Object.entries(OFF)) o[k] = b.readUInt32LE(off);
   return o;
@@ -160,26 +174,49 @@ function alive() {
   if (backend) write32(OFF.auroraTick, backend.tick());
 }
 
-function setVisible(v) {
-  if (!backend) return;
+let visibleNow = false;
+let blockNow = false;
+
+function keepAlive() {
   clearInterval(aliveTimer);
   aliveTimer = null;
   alive();
+  if (visibleNow || blockNow) aliveTimer = setInterval(alive, 1000);
+}
+
+/** Barra dentro del juego: se dibuja y el juego no recibe el mando. */
+function setVisible(v) {
+  if (!backend) return;
+  visibleNow = !!v;
+  blockNow = !!v;
+  keepAlive();
   write32(OFF.blockInput, v ? 1 : 0);
   write32(OFF.visible, v ? 1 : 0);
-  if (v) aliveTimer = setInterval(alive, 1000);
+}
+
+/** Barra normal (ventana encima): solo se le quita el mando al juego, si tiene la DLL. */
+function setBlockInput(v) {
+  if (!backend) return;
+  blockNow = !!v || visibleNow;
+  keepAlive();
+  write32(OFF.blockInput, blockNow ? 1 : 0);
 }
 
 /** Qué está pasando dentro del juego: API enganchada, si dibuja ahora mismo, errores. */
 function status() {
   if (!backend) return null;
   const h = header();
-  const age = h.presentTick ? ((backend.tick() - h.presentTick) >>> 0) : Infinity;
+  const now = backend.tick();
+  const age = h.presentTick ? ((now - h.presentTick) >>> 0) : Infinity;
+  const inputAge = h.inputTick ? ((now - h.inputTick) >>> 0) : Infinity;
   return {
     pid: h.gamePid,
     api: API[h.api] || null,
     live: !!h.api && age < 1500,
     age,
+    // la DLL está cargada en el juego y puede quitarle el mando
+    inputLive: inputAge < 2500,
+    hooks: HOOKS.filter(([bit]) => h.hooks & bit).map(([, name]) => name),
     error: h.error ? (ERRORS[h.error] || `error ${h.error}`) : null,
     resolution: h.backWidth ? `${h.backWidth}x${h.backHeight}` : null,
     drawnSeq: h.drawnSeq,
@@ -194,7 +231,7 @@ function hooked(pids) {
   return !pids || !pids.length || pids.includes(s.pid);
 }
 
-// ---------- cargar la DLL en el juego (DirectX 11) ----------
+// ---------- cargar la DLL en el juego ----------
 
 const INJECT_ERRORS = {
   1: 'faltan archivos del módulo', 2: 'el proceso del juego ya no existe',
@@ -288,6 +325,6 @@ function antiCheat(dir) {
 }
 
 module.exports = {
-  supported, available, vulkanAvailable, openShm, writeFrame, setVisible, status, hooked, inject,
+  supported, available, vulkanAvailable, openShm, writeFrame, setVisible, setBlockInput, status, hooked, inject,
   registerVulkanLayer, antiCheat, binDir, shmError: () => shmError, _useBackend
 };

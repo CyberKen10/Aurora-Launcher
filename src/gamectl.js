@@ -100,14 +100,27 @@ async function windowState(g) {
 }
 
 /**
- * Procesos del juego: [{ pid, window, mem }] ordenados de más a menos memoria
+ * Procesos del juego: [{ pid, window, mem, path }] ordenados de más a menos memoria
  * (el que tiene ventana y más memoria suele ser el juego de verdad, no su lanzador).
+ * path puede venir vacío si Windows no deja leerlo (juegos abiertos como administrador).
  */
 async function processes(g) {
   if (process.platform !== 'win32' || !canWatch(g)) return [];
-  const out = await ps(`@(${selector(g)}) | Sort-Object WorkingSet64 -Descending | ForEach-Object { "$($_.Id)|$([int]($_.MainWindowHandle -ne 0))|$($_.WorkingSet64)" }`, 10000);
-  return out.split(/\r?\n/).map((l) => l.trim().split('|')).filter((x) => x.length === 3 && Number(x[0]) > 0)
-    .map(([pid, w, mem]) => ({ pid: Number(pid), window: w === '1', mem: Number(mem) }));
+  const out = await ps(`@(${selector(g)}) | Sort-Object WorkingSet64 -Descending | ForEach-Object { "$($_.Id)|$([int]($_.MainWindowHandle -ne 0))|$($_.WorkingSet64)|$($_.Path)" }`, 10000);
+  return out.split(/\r?\n/).map((l) => l.trim().split('|')).filter((x) => x.length >= 4 && Number(x[0]) > 0)
+    .map(([pid, w, mem, ...p]) => ({ pid: Number(pid), window: w === '1', mem: Number(mem), path: p.join('|') || null }));
+}
+
+// Servicios de antitrampas a nivel de sistema: si alguno está en marcha, no se mete
+// nada en ningún juego (aunque no se haya encontrado en su carpeta)
+const AC_PROCESSES = /^(eaanticheat\.gameservice.*|easyanticheat.*|eac_launcher|beservice.*|faceit.*|ace-.*|sguard.*|neac.*|xigncode.*|gameguard|gamemon.*|equ8.*|blackcipher.*|mhyprot.*|zakynthos.*)$/i;
+
+/** Nombre del primer proceso de antitrampas en marcha, o null. */
+async function runningAntiCheat() {
+  if (process.platform !== 'win32') return null;
+  const out = await ps('Get-Process | ForEach-Object { $_.ProcessName }', 10000);
+  const hit = out.split(/\r?\n/).map((l) => l.trim()).find((n) => n && AC_PROCESSES.test(n));
+  return hit || null;
 }
 
 /**
@@ -143,4 +156,4 @@ async function closeGame(g) {
   return Number(still.trim()) > 0 ? 'left' : 'closed';
 }
 
-module.exports = { folderFor, safeFolder, isRunning, closeGame, windowState, exeName, processes };
+module.exports = { folderFor, safeFolder, isRunning, closeGame, windowState, exeName, processes, runningAntiCheat };

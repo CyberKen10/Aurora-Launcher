@@ -648,7 +648,7 @@
   // Menú de opciones
   // ------------------------------------------------------------------
 
-  // Barra rápida dibujada dentro del juego (DirectX 11 / Vulkan) en vez de por encima
+  // Barra rápida dibujada dentro del juego (DirectX 9/11/12, OpenGL y Vulkan) en vez de por encima
   async function toggleInGame(g) {
     closeMenu();
     if (!api.setInGame) return;
@@ -656,7 +656,10 @@
     if (on) {
       const info = await api.ingameInfo(g.id);
       if (info.platform !== 'win32') { toast('La barra dentro del juego solo funciona en Windows'); return; }
-      if (info.antiCheat) { toast(`"${g.name}" usa ${info.antiCheat}: por seguridad la barra seguirá por encima`); return; }
+      if (info.antiCheat) {
+        toast(`"${g.name}" usa ${info.antiCheat}: por seguridad la barra seguirá por encima. Para que el juego no reciba el mando, activa "Quitar el mando al juego con la barra".`);
+        return;
+      }
     }
     const r = await api.setInGame(g.id, on);
     if (!r.ok) { toast(r.message); return; }
@@ -664,6 +667,22 @@
     const all = state.all.find((x) => x.id === g.id);
     if (all) all.inGameBar = r.enabled;
     toast(on ? `Barra dentro del juego activada para "${g.name}". Se aplica la próxima vez que lo abras.` : `Barra dentro del juego desactivada para "${g.name}"`);
+  }
+
+  // Barra normal (por encima del juego) que se queda con el foco: así el juego deja de
+  // recibir el mando. Útil en juegos donde no se puede meter la barra dentro (antitrampas).
+  async function toggleBarFocus(g) {
+    closeMenu();
+    if (!api.setBarFocus) return;
+    const on = !g.barFocus;
+    const r = await api.setBarFocus(g.id, on);
+    if (!r.ok) { toast(r.message); return; }
+    g.barFocus = r.enabled;
+    const all = state.all.find((x) => x.id === g.id);
+    if (all) all.barFocus = r.enabled;
+    toast(on
+      ? `Al abrir la barra, "${g.name}" dejará de recibir el mando. Si el juego se minimiza, al cerrar la barra vuelve solo.`
+      : `"${g.name}" seguirá recibiendo el mando con la barra abierta (salvo con la barra dentro del juego)`);
   }
 
   function openMenu(g, from, customItems, title) {
@@ -677,6 +696,7 @@
       ['Renombrar…', () => renameInMenu(g)],
       ['Elegir ejecutable…', () => { closeMenu(); openExeChooser(g, null, from); }],
       [`Barra dentro del juego: ${g.inGameBar ? 'activada' : 'desactivada'}`, () => toggleInGame(g)],
+      [`Quitar el mando al juego con la barra: ${g.barFocus ? 'sí' : 'no'}`, () => toggleBarFocus(g)],
       ['Abrir ubicación del archivo', () => { closeMenu(); api.openFolder(g.id); }],
       ['Ocultar de la biblioteca', async () => { closeMenu(); await api.setHidden(g.id, true); toast(`"${g.name}" ocultado`); await reload(); }]
     ];
@@ -1022,7 +1042,9 @@
     await wait(650);
     state.phase = 'ingame';
     state.minimizedAt = Date.now();
-    await api.minimize();
+    // Aurora se aparta y le pasa el foco al juego (si se minimizó al abrirse, vuelve)
+    if (api.gameStarted) await api.gameStarted(g.id);
+    else await api.minimize();
 
     // En modo navegador no hay ventana que minimizar: volvemos tras unos segundos
     if (api.demo) setTimeout(() => returnHome(), 2500);

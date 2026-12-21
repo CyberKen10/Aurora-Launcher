@@ -28,7 +28,7 @@ jobs:
 
       - run: npm ci
 
-      # Barra rápida dentro del juego: DLL de DirectX 11, inyector y capa de Vulkan
+      # Barra rápida dentro del juego: DLL de DirectX 9/11/12 y OpenGL, inyector y capa de Vulkan
       - name: Descargar las cabeceras de Vulkan
         shell: bash
         run: git clone --depth 1 --branch v1.3.290 https://github.com/KhronosGroup/Vulkan-Headers native/third_party/Vulkan-Headers
@@ -46,16 +46,28 @@ jobs:
             if (-not (Test-Path "native/bin/$f")) { throw "Falta native/bin/$f" }
           }
 
-      - name: Probar la barra dentro de un juego DirectX 11
+      - name: Probar la barra dentro de juegos DirectX 9/11/12 y OpenGL
         continue-on-error: true
         shell: pwsh
         run: |
-          $fail = 0
-          foreach ($t in @(@('64', 'native/build64/tests', 'flip'), @('64', 'native/build64/tests', 'bitblt'), @('32', 'native/build32/tests', 'flip'))) {
-            & ./native/tests/run-d3d11-test.ps1 -Bits $t[0] -Tests $t[1] -Mode $t[2]
-            if ($LASTEXITCODE) { $fail++ }
+          # bits, modo del juego de prueba, API que tiene que detectar la DLL
+          $tests = @(
+            @('64', 'd3d11-flip', 1), @('64', 'd3d11-bitblt', 1), @('32', 'd3d11-flip', 1),
+            @('64', 'd3d12', 3), @('32', 'd3d12', 3),
+            @('64', 'd3d9', 4), @('64', 'd3d9ex', 4), @('32', 'd3d9', 4),
+            @('64', 'gl', 5), @('32', 'gl', 5)
+          )
+          $results = @()
+          foreach ($t in $tests) {
+            Write-Host "::group::$($t[0]) bits, $($t[1])"
+            & ./native/tests/run-overlay-test.ps1 -Bits $t[0] -Tests "native/build$($t[0])/tests" -Mode $t[1] -Api $t[2]
+            $ok = -not $LASTEXITCODE
+            Write-Host "::endgroup::"
+            $results += "$(if ($ok) { 'OK   ' } else { 'FALLO' }) $($t[0]) bits, $($t[1])"
           }
-          exit $fail
+          Write-Host "Resumen de las pruebas de la barra dentro del juego:"
+          $results | ForEach-Object { Write-Host $_ }
+          exit @($results | Where-Object { $_ -like 'FALLO*' }).Count
 
       - name: Compilar instalador y portable
         run: npx electron-builder --win --publish never
