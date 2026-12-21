@@ -361,7 +361,8 @@
     if (!r || r.source !== 'deezer') { c.hidden = true; return; }
     c.append('♪ ');
     c.appendChild(Object.assign(document.createElement('b'), { textContent: r.title || '' }));
-    c.append(`${r.artist ? ` — ${r.artist}` : ''} · Deezer`);
+    const kind = r.kind === 'fan' ? ' (versión de fan)' : r.kind === 'saga' ? ' (tema de la saga)' : '';
+    c.append(`${r.artist ? ` — ${r.artist}` : ''}${kind} · Deezer`);
     c.title = r.album || '';
     c.hidden = false;
   }

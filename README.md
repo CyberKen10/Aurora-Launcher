@@ -299,8 +299,16 @@ tiene, vuelve la música del menú. Se busca, por orden:
    - Sólo se guarda **qué canción es** (en `Datos\temas\deezer.json`); el
      fragmento se pide a Deezer al ponerlo, así que hace falta internet.
    - Mientras suena, debajo de *Jugar* pone la canción, el artista y Deezer.
-   - Si un juego no tiene banda sonora oficial en Deezer, no tiene música
-     propia y sigue la del menú (se vuelve a mirar a la semana).
+   - Si no hay banda sonora oficial en Deezer, usa una **versión de fan** del
+     tema (orquestal, piano, cover…; nunca bases de rap, memes ni versiones
+     aceleradas). La canción o el disco tienen que llevar el nombre completo
+     del juego y parecer un tema (*Theme*, *Main*, *Title*, *OST*, *From "…"*).
+     Ejemplo: Yakuza 0 → *Intro Theme (From "Yakuza 0")*.
+   - Si tampoco hay, el **tema de la saga** (lo que va antes de `:` en el
+     nombre): Naruto: The Broken Bond → *Naruto Main Theme*.
+   - Junto al nombre de la canción pone si es versión de fan o de la saga.
+   - Si no hay nada (p. ej. juegos deportivos, que usan canciones con
+     licencia), sigue la música del menú (se vuelve a mirar a la semana).
 
 No se usa YouTube ni webs que suben bandas sonoras sin permiso. En el menú del
 juego (**⋯ → Música del juego…**) puedes **probar otra canción** de su banda

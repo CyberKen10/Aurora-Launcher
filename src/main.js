@@ -1056,7 +1056,7 @@ function registerIpc() {
     }).catch(() => null);
     if (!r) return null;
     if (r.file) return { url: toMediaUrl(r.file), source: r.source };
-    return { url: r.url, source: 'deezer', title: r.track.title, artist: r.track.artist, album: r.track.album, link: r.track.link };
+    return { url: r.url, source: 'deezer', kind: r.track.kind || 'official', title: r.track.title, artist: r.track.artist, album: r.track.album, link: r.track.link };
   });
   ipcMain.handle('pick-theme', async (_e, id) => {
     const g = games.find((x) => x.id === id);

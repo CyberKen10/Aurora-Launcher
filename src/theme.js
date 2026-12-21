@@ -145,8 +145,82 @@ async function getJson(url) {
   return d;
 }
 
-/** Canciones candidatas (la mejor primero) de las bandas sonoras oficiales del juego. */
+// ------------------------------------------------------------------
+// Sin banda sonora oficial: versiones de fans (o el tema de la saga)
+// ------------------------------------------------------------------
+
+// basura que nunca vale: memes, bases de rap, tonos de llamada, versiones aceleradas…
+const JUNK = /type beat|no copyright|ringtone|\bmeme\b|reaction|nightcore|sped up|slowed|reverb|\brap\b|\bdiss\b|walkout|mixtape|karaoke|\bphonk\b|\btrap\b/i;
+// tiene que parecer el tema de un juego, no una canción cualquiera que se llama igual
+const THEMEY = /\b(theme|main|title|opening|menu|ost|o\.s\.t|soundtrack|score|intro)\b|\bfrom ["“']/i;
+// versiones de fan "bonitas" (mejor) y "raras" (peor)
+const NICE = /\b(orchestral|orchestra|epic|piano|symphonic|cinematic|arrangement|cover)\b/i;
+const ODD = /\b(lo-?fi|sleep|8[- ]?bit|chiptune|metal|remix|funk|jazz|relax|study|ambient)\b/i;
+
+function fanScore(t, name) {
+  const title = `${t.title || ''} ${(t.album && t.album.title) || ''}`;
+  let s = 0;
+  if (/\bmain theme\b/i.test(title)) s += 6;
+  else if (/\b(title|opening|menu) (theme|screen|music)?\b/i.test(title)) s += 4;
+  else if (/\btheme\b/i.test(title)) s += 2;
+  if (NICE.test(title)) s += 1;
+  if (ODD.test(title)) s -= 3;
+  if (/\b(boss|battle|fight|vs\.?)\b/i.test(t.title || '')) s -= 1;
+  if ((t.duration || 0) < 45) s -= 4;
+  if (norm(t.title).startsWith(name)) s += 1;
+  s += Math.min(4, Math.log10(Math.max(1, t.rank || 1)) - 2);
+  return s;
+}
+
+/** Versiones de fans (o de la banda sonora de la saga) cuando no hay BSO oficial. */
+async function fanCandidates(gameNames, kind) {
+  const out = new Map();
+  for (const n of gameNames.filter(Boolean)) {
+    const name = norm(n);
+    if (name.length < 3) continue;
+    for (const q of [`${n} main theme`, `${n} theme`, n]) {
+      const d = await getJson(`${DEEZER}/search?q=${encodeURIComponent(q)}&limit=40`);
+      for (const t of (d && d.data) || []) {
+        if (!t.readable || !t.preview || out.has(t.id)) continue;
+        const text = `${t.title || ''} ${(t.album && t.album.title) || ''}`;
+        // el nombre completo del juego tiene que estar en la canción o en el disco
+        if (!norm(text).includes(name) || JUNK.test(text) || JUNK.test((t.artist && t.artist.name) || '')) continue;
+        if (!THEMEY.test(text)) continue;
+        const official = t.album && albumMatches({ ...t.album, nb_tracks: 6 }, [name]) && !NOT_ORIGINAL.test(text);
+        out.set(t.id, {
+          id: t.id, title: t.title, artist: (t.artist && t.artist.name) || '', album: (t.album && t.album.title) || '', link: t.link,
+          kind: official ? (kind === 'saga' ? 'saga' : 'official') : 'fan',
+          score: fanScore(t, name) + (official ? 3 : 0)
+        });
+      }
+      if (out.size >= 3) break;
+    }
+    if (out.size) break;
+  }
+  return [...out.values()].sort((x, y) => y.score - x.score);
+}
+
+/** Nombre de la saga: "Naruto: The Broken Bond" → "Naruto", "Halo 3 - ODST" → "Halo 3". */
+function sagaName(n) {
+  const m = /^(.{3,}?)\s*(?::|\s[-–—]\s)/.exec(String(n || ''));
+  return m ? m[1].trim() : null;
+}
+
+/** Candidatas: la BSO oficial; si no hay, versiones de fans; si tampoco, el tema de la saga. */
 async function deezerCandidates(gameNames, log) {
+  const official = await officialCandidates(gameNames, log);
+  if (official.length) return official;
+  let fan = await fanCandidates(gameNames, 'fan');
+  if (!fan.length) {
+    const sagas = [...new Set(gameNames.map(sagaName).filter(Boolean))];
+    if (sagas.length) fan = await fanCandidates(sagas, 'saga');
+  }
+  if (fan[0]) log(`Deezer (sin BSO oficial): "${fan[0].title}" de ${fan[0].artist} [${fan[0].kind === 'fan' ? 'versión de fan' : fan[0].kind === 'saga' ? 'tema de la saga' : 'oficial'}] (de ${fan.length})`);
+  return fan;
+}
+
+/** Canciones candidatas (la mejor primero) de las bandas sonoras oficiales del juego. */
+async function officialCandidates(gameNames, log) {
   const names = [...new Set(gameNames.map(norm).filter(Boolean))];
   const queries = [];
   for (const n of gameNames.filter(Boolean)) queries.push(`${n} soundtrack`, n);
@@ -164,7 +238,7 @@ async function deezerCandidates(gameNames, log) {
     const d = await getJson(`${DEEZER}/album/${a.id}/tracks?limit=200`);
     for (const t of (d && d.data) || []) {
       if (!t.readable || !t.preview) continue;
-      out.push({ id: t.id, title: t.title, artist: (t.artist && t.artist.name) || (a.artist && a.artist.name) || '', album: a.title, link: t.link, score: trackScore(t, names) + (a === list[0] ? 1 : 0) });
+      out.push({ id: t.id, title: t.title, artist: (t.artist && t.artist.name) || (a.artist && a.artist.name) || '', album: a.title, link: t.link, kind: 'official', score: trackScore(t, names) + (a === list[0] ? 1 : 0) });
     }
   }
   out.sort((x, y) => y.score - x.score);
@@ -188,12 +262,13 @@ async function pickDeezer(game, names, { log, step, skipCurrent = false }) {
   const all = loadPicks();
   let p = all[game.id];
   if (p && p.track && !skipCurrent) return p.track;
-  if (p && p.none && !skipCurrent && Date.now() - p.at < RETRY_NONE_MS) return null;
+  // (v2: desde que se usan versiones de fans; los "no hay" anteriores se vuelven a mirar)
+  if (p && p.none && p.v === 2 && !skipCurrent && Date.now() - p.at < RETRY_NONE_MS) return null;
   step('Buscando su música en Deezer');
   const cands = await deezerCandidates(names, log);
   if (!cands.length) {
-    log(`tema de "${names[0]}": Deezer no tiene su banda sonora oficial`);
-    all[game.id] = { none: true, at: Date.now() };
+    log(`tema de "${names[0]}": Deezer no tiene su banda sonora ni versiones de fans`);
+    all[game.id] = { none: true, v: 2, at: Date.now() };
     savePicks();
     return null;
   }
@@ -201,7 +276,7 @@ async function pickDeezer(game, names, { log, step, skipCurrent = false }) {
   if (skipCurrent && p && p.track) skip.add(p.track.id);
   let next = cands.find((c) => !skip.has(c.id));
   if (!next) { skip.clear(); next = cands[0]; } // ya se probaron todas: vuelta a empezar
-  const track = { id: next.id, title: next.title, artist: next.artist, album: next.album, link: next.link };
+  const track = { id: next.id, title: next.title, artist: next.artist, album: next.album, link: next.link, kind: next.kind || 'official' };
   all[game.id] = { track, skip: [...skip], at: Date.now() };
   savePicks();
   return track;
@@ -243,4 +318,4 @@ function clearCache(id) {
   savePicks();
 }
 
-module.exports = { init, getTheme, localTheme, clearCache, albumCore, albumMatches, trackScore, deezerCandidates, EXT };
+module.exports = { init, getTheme, localTheme, clearCache, albumCore, albumMatches, trackScore, deezerCandidates, fanCandidates, sagaName, EXT };
