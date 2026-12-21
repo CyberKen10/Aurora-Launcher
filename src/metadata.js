@@ -70,7 +70,15 @@ function norm(s) {
     .replace(/[^a-z0-9]/g, '');
 }
 
+// marcas que las tiendas ponen delante del nombre ("EA SPORTS™ UFC® 4" = "UFC 4")
+const BRAND_PREFIX = /^(ea sports|tom clancy'?s|sid meier'?s|marvel'?s)\s*[:\-–]?\s+/i;
+const stripBrand = (s) => String(s || '').replace(/[™®©]/g, '').trim().replace(BRAND_PREFIX, '');
+
 function namesMatch(a, b) {
+  return namesMatchRaw(a, b) || namesMatchRaw(stripBrand(a), stripBrand(b));
+}
+
+function namesMatchRaw(a, b) {
   const x = norm(a);
   const y = norm(b);
   if (!x || !y) return false;
