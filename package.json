@@ -26,11 +26,18 @@
       "target": [
         "nsis",
         "portable"
-      ]
+      ],
+      "icon": "build/icon.ico"
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "allowToChangeInstallationDirectory": true,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico",
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Aurora Launcher"
     },
     "asarUnpack": [
       "node_modules/koffi/**",
@@ -45,7 +52,8 @@
           "*.exe"
         ]
       }
-    ]
+    ],
+    "icon": "build/icon.ico"
   },
   "dependencies": {
     "koffi": "^3.5.1",

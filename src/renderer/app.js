@@ -8,6 +8,13 @@
   const ROW_LIMIT = 14;         // juegos en la fila principal (los más recientes)
   const MIN_SPLASH_MS = 3600;   // tiempo mínimo de la pantalla de carga
   const STEAM_CDN = 'https://cdn.cloudflare.steamstatic.com/steam/apps';
+  const steamImg = (appId, file) => web(`${STEAM_CDN}/${appId}/${file}`);
+  /** Imagen de internet a través de la caché del PC: se descarga una vez y luego va sin conexión. */
+  const web = (u) => {
+    if (!u || !/^https:\/\//i.test(u) || location.protocol === 'http:') return u; // (demo en el navegador)
+    const b = btoa(String.fromCharCode(...new TextEncoder().encode(u))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    return `aurora-net://u/${b}`;
+  };
 
   const el = {
     body: document.body,
@@ -191,20 +198,20 @@
     a = a || {};
     art.set(g.id, a);
     const appId = g.steamAppId || g.metaAppId;
-    const steam = appId ? `${STEAM_CDN}/${appId}` : null;
+    const steam = !!appId;
     a.promise = (async () => {
       const [cover, hero, logo, icon] = await Promise.all([
         // propias → guardadas en la base de datos → CDN de Steam
-        firstImage([g.cover, g.metaCover, steam && `${steam}/library_600x900.jpg`, steam && `${steam}/header.jpg`].filter(Boolean)),
-        sharpHero([g.hero, g.metaHero, steam && `${steam}/library_hero.jpg`].filter(Boolean)),
-        firstImage([g.logo, g.metaLogo, steam && `${steam}/logo.png`].filter(Boolean)),
+        firstImage([g.cover, g.metaCover, steam && steamImg(appId, 'library_600x900.jpg'), steam && steamImg(appId, 'header.jpg')].filter(Boolean)),
+        sharpHero([g.hero, g.metaHero, steam && steamImg(appId, 'library_hero.jpg')].filter(Boolean)),
+        firstImage([g.logo, g.metaLogo, steam && steamImg(appId, 'logo.png')].filter(Boolean)),
         // icono de internet (Steam / GOG / Wikidata) y, si no hay, el del propio juego
         firstImage([g.metaIcon].filter(Boolean)).then((ic) => ic || api.getIcon(g.id).catch(() => null))
       ]);
       Object.assign(a, { cover, hero, logo, icon });
       // sin fondo, de fondo va la portada: la de más resolución que haya
       if (!hero && cover) {
-        const alts = [g.cover, g.metaCover, steam && `${steam}/library_600x900_2x.jpg`].filter((u) => u && u !== cover);
+        const alts = [g.cover, g.metaCover, steam && steamImg(appId, 'library_600x900_2x.jpg')].filter((u) => u && u !== cover);
         let big = cover;
         for (const u of alts) if (await loadImage(u) && (imgWidth.get(u) || 0) > (imgWidth.get(big) || 0)) big = u;
         a.coverBig = big;
@@ -1500,7 +1507,7 @@
     const shots = (m && m.screenshots) || [];
     $('#shotsSection').hidden = !shots.length;
     $('#hubShots').innerHTML = shots.map((sh, i) =>
-      `<div class="shot" data-hub="shot" data-shot="${i}" style="background-image:url('${esc(sh.thumb)}')" role="button" aria-label="Captura ${i + 1}"></div>`).join('');
+      `<div class="shot" data-hub="shot" data-shot="${i}" style="background-image:url('${esc(web(sh.thumb))}')" role="button" aria-label="Captura ${i + 1}"></div>`).join('');
 
     // Acerca de
     $('#hubAbout').textContent = m && m.about ? m.about : (m && m.short) || '—';
@@ -1658,7 +1665,7 @@
     img.style.animation = 'none';
     void img.offsetWidth;
     img.style.animation = '';
-    img.src = list[idx].full;
+    img.src = web(list[idx].full);
     $('#lightboxCount').textContent = `${idx + 1} / ${list.length}`;
   }
 

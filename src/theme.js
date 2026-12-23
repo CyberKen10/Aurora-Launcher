@@ -9,8 +9,8 @@
  *      soundtrack / ost / tema / musica (mp3, ogg, m4a, opus, flac, wav, webm).
  *   3. Deezer: el fragmento oficial de 30 segundos del tema principal, sacado
  *      de la banda sonora oficial del juego (API pública, sin clave ni cuenta).
- *      Sólo se guarda QUÉ canción es; el enlace del fragmento se pide a Deezer
- *      cada vez (caduca a las pocas horas) y no se guardan copias de su música.
+ *      La primera vez se descarga y se guarda en Datos\temas\deezer\<juego>.mp3:
+ *      a partir de ahí suena desde el disco, también sin internet.
  *
  * No se usa YouTube ni webs que suben bandas sonoras sin permiso.
  */
@@ -257,6 +257,40 @@ async function previewUrl(trackId) {
   return t.preview;
 }
 
+/** Archivo guardado de la canción de Deezer de un juego. */
+function savedFile(gameId, trackId) {
+  return path.join(cacheDir, 'deezer', `${String(gameId).replace(/[^\w.-]/g, '_')}-${trackId}.mp3`);
+}
+
+/** Borra las canciones guardadas de un juego (menos keep). */
+function dropSaved(gameId, keep) {
+  const dir = path.join(cacheDir, 'deezer');
+  const prefix = `${String(gameId).replace(/[^\w.-]/g, '_')}-`;
+  try {
+    for (const f of fs.readdirSync(dir)) {
+      const full = path.join(dir, f);
+      if (f.startsWith(prefix) && full !== keep && /^\d+\.mp3(\.part)?$/.test(f.slice(prefix.length))) fs.rmSync(full, { force: true });
+    }
+  } catch { /* nada guardado */ }
+}
+
+/** Descarga el fragmento una vez y lo deja en el disco. */
+async function saveTrack(gameId, trackId) {
+  const file = savedFile(gameId, trackId);
+  if (fs.existsSync(file)) return file;
+  const url = await previewUrl(trackId);
+  if (!url) return null;
+  const res = await fetchImpl(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status} al descargar la canción`);
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.length < 10000) throw new Error('la canción descargada está vacía');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(`${file}.part`, buf);
+  fs.renameSync(`${file}.part`, file);
+  dropSaved(gameId, file);
+  return file;
+}
+
 /** Elige (o recuerda) la canción de Deezer del juego. skipCurrent: "Probar otra". */
 async function pickDeezer(game, names, { log, step, skipCurrent = false }) {
   const all = loadPicks();
@@ -293,13 +327,24 @@ async function getTheme(game, { override, names = [], download: online = true, n
   if (local) return { file: local, source: 'carpeta' };
   if (!fetchImpl || !names.length) return null;
   const known = loadPicks()[game.id];
-  if (!online && !(known && known.track)) return null;
+  // ya descargada: suena desde el disco, sin conectarse
+  if (!next && known && known.track) {
+    const file = savedFile(game.id, known.track.id);
+    if (fs.existsSync(file)) return { file, track: known.track, source: 'deezer' };
+  }
+  if (!online) return null;
   const key = `${game.id}:${next ? 'next' : ''}`;
   if (inflight.has(key)) return inflight.get(key);
   const job = (async () => {
     try {
       const track = await pickDeezer(game, names, { log, step, skipCurrent: next });
       if (!track) return null;
+      try {
+        const file = await saveTrack(game.id, track.id);
+        if (file) return { file, track, source: 'deezer' };
+      } catch (err) {
+        log(`tema de "${names[0]}": no se pudo guardar (${err.message}); suena desde internet`);
+      }
       const url = await previewUrl(track.id);
       return url ? { url, track, source: 'deezer' } : null;
     } catch (err) {
@@ -316,6 +361,7 @@ function clearCache(id) {
   const all = loadPicks();
   delete all[id];
   savePicks();
+  dropSaved(id, null);
 }
 
 module.exports = { init, getTheme, localTheme, clearCache, albumCore, albumMatches, trackScore, deezerCandidates, fanCandidates, sagaName, EXT };

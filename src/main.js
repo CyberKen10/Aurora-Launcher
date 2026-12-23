@@ -10,6 +10,7 @@ const config = require('./config');
 const metadata = require('./metadata');
 const db = require('./db');
 const { extractIcon } = require('./exeicon');
+const webcache = require('./webcache');
 const xinput = require('./xinput');
 const ingame = require('./ingame');
 const gamectl = require('./gamectl');
@@ -52,7 +53,9 @@ Usa sonidos cortos (menos de 1 segundo), salvo arranque y jugar.
 // Protocolo propio para servir imágenes locales (portadas, fondos) al renderer
 // sin abrir todo el disco con file://
 protocol.registerSchemesAsPrivileged([
-  { scheme: 'aurora-file', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }
+  { scheme: 'aurora-file', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+  // imágenes de internet guardadas en el PC: se descargan una vez y luego van sin conexión
+  { scheme: 'aurora-net', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }
 ]);
 
 let win = null;
@@ -78,6 +81,7 @@ function createWindow() {
     show: false,
     autoHideMenuBar: true,
     title: 'Aurora Launcher',
+    icon: path.join(__dirname, 'renderer', 'icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -1055,8 +1059,8 @@ function registerIpc() {
       step: (text) => { win && !win.isDestroyed() && win.webContents.send('meta-step', { id: g.id, name: shown, step: text }); }
     }).catch(() => null);
     if (!r) return null;
-    if (r.file) return { url: toMediaUrl(r.file), source: r.source };
-    return { url: r.url, source: 'deezer', kind: r.track.kind || 'official', title: r.track.title, artist: r.track.artist, album: r.track.album, link: r.track.link };
+    if (r.file && !r.track) return { url: toMediaUrl(r.file), source: r.source };
+    return { url: r.file ? toMediaUrl(r.file) : r.url, source: 'deezer', kind: r.track.kind || 'official', title: r.track.title, artist: r.track.artist, album: r.track.album, link: r.track.link };
   });
   ipcMain.handle('pick-theme', async (_e, id) => {
     const g = games.find((x) => x.id === id);
@@ -1327,6 +1331,9 @@ function dbFile() {
 }
 
 app.whenReady().then(async () => {
+  if (process.platform === 'win32') app.setAppUserModelId('com.aurora.launcher'); // icono propio en la barra de tareas
+  webcache.init({ dir: path.join(dataDir(), 'cache', 'web'), fetch: (u) => net.fetch(u) });
+  protocol.handle('aurora-net', (req) => webcache.handle(req.url));
   protocol.handle('aurora-file', (req) => {
     const url = new URL(req.url);
     const encoded = url.pathname.replace(/^\//, '');

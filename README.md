@@ -1,4 +1,4 @@
-# Aurora Launcher
+# <img src="build/icon.png" width="44" align="top"> Aurora Launcher
 
 Launcher de juegos para **Windows** con interfaz a pantalla completa estilo consola:
 le das la carpeta donde tienes tus juegos y te los muestra en una fila con sus
@@ -212,8 +212,12 @@ Todo se guarda en una base de datos SQLite,
 - `game_info`: descripción, géneros, notas, edad, capturas, fuentes y rutas de
   las imágenes de cada juego.
 
-La información se refresca cada 30 días (los juegos no encontrados se
-reintentan a los 3 días). En *Ajustes → Información de los juegos* puedes
+**Lo que se descarga una vez se queda en el PC**: la información y las imágenes
+de cada juego, las imágenes que se cogen directamente de Steam y las capturas
+(en `cache\web`) y la música de cada juego (en `temas\deezer`). Al abrir Aurora
+no se vuelve a descargar nada y todo funciona sin internet. Lo único que se
+vuelve a mirar son los juegos de los que no se encontró nada (a los 3 días, y
+sólo si hay conexión). En *Ajustes → Información de los juegos* puedes
 **buscar la información que falta** o **actualizar todo** a mano. El archivo se
 puede abrir con cualquier visor de SQLite (por ejemplo DB Browser for SQLite).
 
@@ -296,8 +300,9 @@ tiene, vuelve la música del menú. Se busca, por orden:
    *Menu*; si no hay, la más escuchada. Ejemplos: Elden Ring → *Elden Ring*,
    Persona 5 → *Wake Up, Get Up, Get Out There*, Red Dead Redemption 2 →
    *American Venom*.
-   - Sólo se guarda **qué canción es** (en `Datos\temas\deezer.json`); el
-     fragmento se pide a Deezer al ponerlo, así que hace falta internet.
+   - La primera vez se descarga y se guarda en `Datos\temas\deezer\`; luego
+     suena desde el disco, también **sin internet**. Al probar otra canción se
+     borra la anterior.
    - Mientras suena, debajo de *Jugar* pone la canción, el artista y Deezer.
    - Si no hay banda sonora oficial en Deezer, usa una **versión de fan** del
      tema (orquestal, piano, cover…; nunca bases de rap, memes ni versiones
@@ -384,6 +389,12 @@ etiqueta `v1.2.3`, crea además una release con ese número.
 Para que arranque con Windows, pon un acceso directo a `Aurora Launcher.exe`
 en `shell:startup`.
 
+## Icono
+
+El icono de la aplicación está en `build/` (`icon.svg` es el original;
+`icon.ico` y `icon.png` se generan a partir de él). Lo usan el `.exe`, el
+instalador, los accesos directos, la ventana y la barra de tareas.
+
 ## Estructura
 
 ```
@@ -392,6 +403,7 @@ src/
   scanner.js     detección de juegos, ejecutables, Steam y portadas
   shortcuts.js   accesos directos de cada juego para elegir con qué se abre
   theme.js       música de cada juego (carpeta del juego o Deezer)
+  webcache.js    imágenes de internet guardadas en el PC (funcionan sin conexión)
   metadata.js    información, portadas e iconos (Steam, GOG, Wikidata/Wikipedia)
   exeicon.js     icono grande sacado del .exe (último recurso)
   xinput.js      mando leído con XInput (funciona aunque el juego tenga el foco)

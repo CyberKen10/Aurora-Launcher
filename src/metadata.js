@@ -23,7 +23,8 @@ const fs = require('fs');
 const path = require('path');
 const db = require('./db');
 
-const TTL_FOUND = 30 * 24 * 3600 * 1000;
+// lo encontrado se guarda para siempre (sólo se vuelve a buscar con "Buscar información…")
+const TTL_FOUND = Infinity;
 const TTL_NOT_FOUND = 3 * 24 * 3600 * 1000;
 const STORE = 'https://store.steampowered.com';
 const STEAM_CDN = 'https://cdn.cloudflare.steamstatic.com/steam/apps';
