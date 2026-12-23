@@ -195,14 +195,47 @@ async function fanCandidates(gameNames, kind) {
       }
       if (out.size >= 3) break;
     }
+    // sencillos y EPs con el tema ("Main Menu (From 'X')", "X - Main Theme"…): el buscador
+    // de canciones de Deezer no siempre los devuelve, el de discos sí
+    for (const t of await singleTracks(n, name, kind)) if (!out.has(t.id)) out.set(t.id, t);
     if (out.size) break;
   }
   return [...out.values()].sort((x, y) => y.score - x.score);
 }
 
-/** Nombre de la saga: "Naruto: The Broken Bond" → "Naruto", "Halo 3 - ODST" → "Halo 3". */
+async function singleTracks(n, name, kind) {
+  const d = await getJson(`${DEEZER}/search/album?q=${encodeURIComponent(n)}&limit=25`).catch(() => null);
+  const albums = ((d && d.data) || []).filter((a) => {
+    const at = a.title || '';
+    if (JUNK.test(at) || JUNK.test((a.artist && a.artist.name) || '') || (a.nb_tracks || 0) > 12) return false;
+    const nt = norm(at);
+    if (!nt.includes(name)) return false;
+    // "Main Menu (From 'Overcooked!…')" o "Overcooked - Penne For Your Thoughts"
+    return THEMEY.test(at) || (nt.startsWith(name) && nt !== name && /\s[-–—]\s|:\s/.test(at));
+  }).slice(0, 3);
+  const out = [];
+  for (const a of albums) {
+    const tr = await getJson(`${DEEZER}/album/${a.id}/tracks?limit=12`).catch(() => null);
+    for (const t of (tr && tr.data) || []) {
+      if (!t.readable || !t.preview || (t.duration || 0) < 45) continue;
+      const text = `${t.title || ''} ${a.title}`;
+      if (JUNK.test(text)) continue;
+      const fan = NOT_ORIGINAL.test(text) || NICE.test(text) || ODD.test(text);
+      out.push({
+        id: t.id, title: t.title, artist: (t.artist && t.artist.name) || (a.artist && a.artist.name) || '', album: a.title, link: t.link,
+        // sin pistas de que sea de fan: no se le pone etiqueta (suelen ser del compositor)
+        kind: fan ? 'fan' : kind === 'saga' ? 'saga' : 'single',
+        score: fanScore({ ...t, album: { title: a.title } }, name) + (fan ? 0 : 2)
+      });
+    }
+  }
+  return out;
+}
+
+/** Nombre de la saga: "Naruto: The Broken Bond" → "Naruto", "Halo 3 - ODST" → "Halo 3",
+ *  "Overcooked! All You Can Eat" → "Overcooked". */
 function sagaName(n) {
-  const m = /^(.{3,}?)\s*(?::|\s[-–—]\s)/.exec(String(n || ''));
+  const m = /^(.{3,}?)\s*(?::|\s[-–—]\s|!\s+(?=\S))/.exec(String(n || ''));
   return m ? m[1].trim() : null;
 }
 
@@ -215,7 +248,7 @@ async function deezerCandidates(gameNames, log) {
     const sagas = [...new Set(gameNames.map(sagaName).filter(Boolean))];
     if (sagas.length) fan = await fanCandidates(sagas, 'saga');
   }
-  if (fan[0]) log(`Deezer (sin BSO oficial): "${fan[0].title}" de ${fan[0].artist} [${fan[0].kind === 'fan' ? 'versión de fan' : fan[0].kind === 'saga' ? 'tema de la saga' : 'oficial'}] (de ${fan.length})`);
+  if (fan[0]) log(`Deezer (sin BSO oficial): "${fan[0].title}" de ${fan[0].artist} [${{ fan: 'versión de fan', saga: 'tema de la saga', single: 'sencillo' }[fan[0].kind] || 'oficial'}] (de ${fan.length})`);
   return fan;
 }
 
@@ -296,13 +329,13 @@ async function pickDeezer(game, names, { log, step, skipCurrent = false }) {
   const all = loadPicks();
   let p = all[game.id];
   if (p && p.track && !skipCurrent) return p.track;
-  // (v2: desde que se usan versiones de fans; los "no hay" anteriores se vuelven a mirar)
-  if (p && p.none && p.v === 2 && !skipCurrent && Date.now() - p.at < RETRY_NONE_MS) return null;
+  // (v3: desde que se buscan también sencillos; los "no hay" anteriores se vuelven a mirar)
+  if (p && p.none && p.v === 3 && !skipCurrent && Date.now() - p.at < RETRY_NONE_MS) return null;
   step('Buscando su música en Deezer');
   const cands = await deezerCandidates(names, log);
   if (!cands.length) {
     log(`tema de "${names[0]}": Deezer no tiene su banda sonora ni versiones de fans`);
-    all[game.id] = { none: true, v: 2, at: Date.now() };
+    all[game.id] = { none: true, v: 3, at: Date.now() };
     savePicks();
     return null;
   }

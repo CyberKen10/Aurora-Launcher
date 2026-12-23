@@ -309,8 +309,11 @@ tiene, vuelve la música del menú. Se busca, por orden:
      aceleradas). La canción o el disco tienen que llevar el nombre completo
      del juego y parecer un tema (*Theme*, *Main*, *Title*, *OST*, *From "…"*).
      Ejemplo: Yakuza 0 → *Intro Theme (From "Yakuza 0")*.
-   - Si tampoco hay, el **tema de la saga** (lo que va antes de `:` en el
-     nombre): Naruto: The Broken Bond → *Naruto Main Theme*.
+   - También busca **sencillos** con el tema del juego, que el buscador de
+     canciones de Deezer a veces no da: Overcooked! All You Can Eat →
+     *Main Menu (From 'Overcooked! All You Can Eat')*, de Ben Ridge.
+   - Si tampoco hay, el **tema de la saga** (lo que va antes de `:`, ` - ` o
+     `!` en el nombre): Naruto: The Broken Bond → *Naruto Main Theme*.
    - Junto al nombre de la canción pone si es versión de fan o de la saga.
    - Si no hay nada (p. ej. juegos deportivos, que usan canciones con
      licencia), sigue la música del menú (se vuelve a mirar a la semana).
