@@ -361,6 +361,41 @@
     }, delay);
   }
 
+  /** Busca la música de un juego a petición tuya y dice siempre qué ha pasado. */
+  async function searchTheme(g, { next = false } = {}) {
+    stopTheme(300);
+    const name = g.name;
+    const title = next ? `Buscando otra canción para "${name}"` : `Buscando la música de "${name}"`;
+    themeSearch = { id: g.id, title };
+    toast(`${title}…`, 0, 'busy');
+    const r = await api.getTheme(g.id, next ? { next: true } : {}).catch((e) => ({ status: 'error', message: e && e.message }));
+    themeSearch = null;
+    const here = currentGame() === g && state.phase === 'home';
+    if (r && r.url) {
+      if (here) { GameTheme.start(g.id, r.url); showThemeCredit(r); }
+      if (r.source === 'tuya') return toast(next ? `"${name}" usa un archivo que elegiste tú: para probar otras, usa "Buscar la música automáticamente"` : `Suena el archivo que elegiste para "${name}"`, 6000);
+      if (r.source === 'carpeta') return toast(`Suena la música de la carpeta del juego (un archivo theme, music, ost…). Quítalo de ahí para usar la de Deezer`, 7000);
+      if (r.source !== 'deezer') return toast(`Suena la música de "${name}"`);
+      const what = `"${r.title}"${r.artist ? ` — ${r.artist}` : ''}${themeKind(r.kind)}`;
+      if (!next) return toast(`Encontrada: ${what}`, 5000, 'ok');
+      if (r.same) return toast(`Sólo hay una canción para "${name}" en Deezer: ${what}`, 6000);
+      if (r.wrapped) return toast(`Ya se probaron las ${r.total} canciones; vuelve a la primera: ${what}`, 6000);
+      return toast(`Ahora suena ${what}${r.total ? ` (hay ${r.total} para probar)` : ''}`, 5000, 'ok');
+    }
+    const st = (r && r.status) || 'error';
+    const msg = {
+      none: `No se encontró música de "${name}" en Deezer: ni banda sonora, ni sencillos, ni versiones de fans. Puedes elegir un archivo tuyo en este menú`,
+      offline: `Sin conexión: no se pudo buscar la música de "${name}". Prueba otra vez cuando tengas internet`,
+      disabled: 'La música de los juegos está desactivada en Ajustes → Música del menú',
+      off: `"${name}" está puesto sin música`,
+      error: `Error al buscar la música de "${name}": ${(r && r.message) || 'error desconocido'}`
+    }[st] || `No se pudo poner la música de "${name}"`;
+    toast(msg, 8000, st === 'none' || st === 'disabled' || st === 'off' ? 'warn' : 'error');
+  }
+
+  let themeSearch = null; // búsqueda de música pedida desde el menú (sus pasos se ven en el aviso)
+  const themeKind = (k) => (k === 'fan' ? ' (versión de fan)' : k === 'saga' ? ' (tema de la saga)' : '');
+
   /** "♪ Canción — Artista · Deezer" arriba a la derecha mientras suena. */
   function showThemeCredit(r) {
     const c = $('#themeCredit');
@@ -368,8 +403,7 @@
     if (!r || r.source !== 'deezer') { c.hidden = true; return; }
     c.append('♪ ');
     c.appendChild(Object.assign(document.createElement('b'), { textContent: r.title || '' }));
-    const kind = r.kind === 'fan' ? ' (versión de fan)' : r.kind === 'saga' ? ' (tema de la saga)' : '';
-    c.append(`${r.artist ? ` — ${r.artist}` : ''}${kind} · Deezer`);
+    c.append(`${r.artist ? ` — ${r.artist}` : ''}${themeKind(r.kind)} · Deezer`);
     c.title = r.album || '';
     c.hidden = false;
   }
@@ -386,23 +420,11 @@
         closeMenu();
         if (await api.pickTheme(g.id)) { stopTheme(300); toast(`Música de "${g.name}" cambiada`); scheduleTheme(200); }
       }],
-      ['Probar otra canción', async () => {
-        closeMenu();
-        stopTheme(300);
-        toast(`Buscando otra canción para "${g.name}"…`);
-        const r = await api.getTheme(g.id, { next: true }).catch(() => null);
-        if (r && r.url && currentGame() === g && state.phase === 'home') {
-          GameTheme.start(g.id, r.url);
-          showThemeCredit(r);
-          toast(r.source === 'deezer' ? `Ahora suena "${r.title}"` : 'Suena tu propia música (quítala para probar otras)');
-        } else if (!r) toast(`No hay otra canción para "${g.name}"`);
-      }],
+      ['Probar otra canción', () => { closeMenu(); searchTheme(g, { next: true }); }],
       ['Buscar la música automáticamente', async () => {
         closeMenu();
-        stopTheme(300);
         await api.clearTheme(g.id, 'auto');
-        toast(`Buscando la música de "${g.name}"…`);
-        scheduleTheme(200);
+        searchTheme(g);
       }],
       ['Sin música para este juego', async () => {
         closeMenu();
@@ -1942,7 +1964,10 @@
     clearTimeout(netTimer);
     netTimer = setTimeout(() => { $('#netStatus').hidden = true; netCount = ''; }, 2600);
   }
-  api.onMetaStep?.(({ name, step }) => netStatus(name, step));
+  api.onMetaStep?.(({ id, name, step }) => {
+    if (themeSearch && themeSearch.id === id) toast(`${themeSearch.title}: ${step}…`, 0, 'busy');
+    else netStatus(name, step);
+  });
 
   if (api.onMetaProgress) {
     api.onMetaProgress(({ done, total, name }) => {
@@ -2018,11 +2043,14 @@
   // ------------------------------------------------------------------
 
   let toastTimer = null;
-  function toast(msg) {
+  /** Aviso abajo. ms = 0: se queda hasta el siguiente. kind: busy | ok | warn | error. */
+  function toast(msg, ms = 3200, kind = '') {
     el.toast.textContent = msg;
+    el.toast.className = kind ? `t-${kind}` : '';
+    el.toast.setAttribute('role', kind === 'error' ? 'alert' : 'status');
     el.toast.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { el.toast.hidden = true; }, 3200);
+    if (ms) toastTimer = setTimeout(() => { el.toast.hidden = true; }, ms);
   }
 
   function tick() {

@@ -1042,9 +1042,10 @@ function registerIpc() {
   // ---- Música de cada juego ----
   ipcMain.handle('get-theme', async (_e, id, opts = {}) => {
     const g = games.find((x) => x.id === id);
-    if (!g || config.get().gameThemes === false) return null;
+    if (!g) return null;
+    if (config.get().gameThemes === false) return { status: 'disabled' };
     const ov = config.get().overrides[id] || {};
-    if (ov.theme === false) return null;
+    if (ov.theme === false) return { status: 'off' };
     const meta = metadata.cached(id);
     const gameDir = g.dir || (g.target ? path.dirname(g.target) : null);
     const shown = publicGame(g).name;
@@ -1057,10 +1058,11 @@ function registerIpc() {
       next: !!opts.next,
       log: themeLog,
       step: (text) => { win && !win.isDestroyed() && win.webContents.send('meta-step', { id: g.id, name: shown, step: text }); }
-    }).catch(() => null);
-    if (!r) return null;
+    }).catch((e) => ({ status: 'error', message: e && e.message }));
+    if (!r) return { status: 'none', message: 'no se encontró música' };
+    if (r.status) return r;
     if (r.file && !r.track) return { url: toMediaUrl(r.file), source: r.source };
-    return { url: r.file ? toMediaUrl(r.file) : r.url, source: 'deezer', kind: r.track.kind || 'official', title: r.track.title, artist: r.track.artist, album: r.track.album, link: r.track.link };
+    return { url: r.file ? toMediaUrl(r.file) : r.url, source: 'deezer', kind: r.track.kind || 'official', title: r.track.title, artist: r.track.artist, album: r.track.album, link: r.track.link, total: r.track.total, wrapped: !!r.track.wrapped, same: !!r.track.same };
   });
   ipcMain.handle('pick-theme', async (_e, id) => {
     const g = games.find((x) => x.id === id);

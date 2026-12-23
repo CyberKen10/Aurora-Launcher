@@ -740,7 +740,6 @@ body.launching .bg-layer.show { transform: scale(1.14); transition: opacity .9s 
   mask: radial-gradient(farthest-side, transparent calc(100% - .38vh), #000 calc(100% - .34vh));
   animation: spin .9s linear infinite;
 }
-@keyframes spin { to { transform: rotate(360deg); } }
 #loaderText::after { content: ""; animation: dots 1.6s steps(4) infinite; }
 @keyframes dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
 
@@ -832,6 +831,19 @@ body:not(.booting) #boot { display: none; }
   animation: toastIn .35s var(--ease);
 }
 #toast[hidden] { display: none; }
+#toast { max-width: 70vw; text-align: center; line-height: 1.35; border-radius: 2.6vh; }
+#toast.t-busy::before {
+  content: ''; display: inline-block; width: 1.6vh; height: 1.6vh; margin-right: 1.2vh; vertical-align: -.25vh;
+  border: .25vh solid rgba(255,255,255,.25); border-top-color: #fff; border-radius: 50%;
+  animation: spin .8s linear infinite;
+}
+#toast.t-ok { border-color: rgba(80, 220, 150, .55); }
+#toast.t-ok::before { content: '♪ '; color: #6ee7a8; }
+#toast.t-warn { border-color: rgba(255, 196, 80, .55); }
+#toast.t-warn::before { content: '⚠ '; color: #ffc450; }
+#toast.t-error { border-color: rgba(255, 90, 90, .6); background: rgba(48, 18, 22, .94); }
+#toast.t-error::before { content: '✕ '; color: #ff7070; font-weight: 700; }
+@keyframes spin { to { transform: rotate(360deg); } }
 
 /* Precarga en la pantalla de arranque */
 #preload {

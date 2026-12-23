@@ -17,6 +17,11 @@
 
 const fs = require('fs');
 const path = require('path');
+const { AsyncLocalStorage } = require('async_hooks');
+
+// cuántas peticiones a Deezer salieron bien o mal en esta búsqueda (para no tomar
+// "sin internet" o un fallo de Deezer por "no hay música")
+const searchStats = new AsyncLocalStorage();
 
 const EXT = ['.mp3', '.ogg', '.m4a', '.opus', '.flac', '.wav', '.webm', '.aac', '.mp4'];
 const NAME_RE = /^(main[ _-]?theme|theme|music|musica|música|soundtrack|ost|tema|bso|menu[ _-]?music)([ _-].*)?$/i;
@@ -138,11 +143,28 @@ function trackScore(t, names) {
 }
 
 async function getJson(url) {
-  const res = await fetchImpl(url);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const d = await res.json();
-  if (d && d.error) throw new Error(d.error.message || 'error de Deezer');
-  return d;
+  const st = searchStats.getStore();
+  try {
+    let signal;
+    try { signal = AbortSignal.timeout(20000); } catch { /* sin límite */ }
+    const res = await fetchImpl(url, signal ? { signal } : undefined);
+    if (!res.ok) throw new Error(`Deezer respondió con un error (HTTP ${res.status})`);
+    const d = await res.json();
+    if (d && d.error) {
+      const quota = d.error.code === 4 || /quota/i.test(d.error.message || '');
+      throw new Error(quota ? 'Deezer pide esperar unos segundos (demasiadas búsquedas seguidas)' : `Deezer: ${d.error.message || 'error'}`);
+    }
+    if (st) st.ok++;
+    return d;
+  } catch (err) {
+    if (st) { st.err++; st.last = err; }
+    throw err;
+  }
+}
+
+/** ¿El error es por no tener conexión? */
+function isOffline(err) {
+  return /ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED|ERR_NETWORK|ERR_CONNECTION|ERR_ADDRESS_UNREACHABLE|ERR_PROXY|ERR_TIMED_OUT|ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|fetch failed|offline|aborted|timeout/i.test(String((err && (err.message || err.code)) || err));
 }
 
 // ------------------------------------------------------------------
@@ -240,13 +262,17 @@ function sagaName(n) {
 }
 
 /** Candidatas: la BSO oficial; si no hay, versiones de fans; si tampoco, el tema de la saga. */
-async function deezerCandidates(gameNames, log) {
+async function deezerCandidates(gameNames, log, step = () => {}) {
   const official = await officialCandidates(gameNames, log);
   if (official.length) return official;
+  step('No tiene banda sonora oficial: buscando sencillos y versiones de fans');
   let fan = await fanCandidates(gameNames, 'fan');
   if (!fan.length) {
     const sagas = [...new Set(gameNames.map(sagaName).filter(Boolean))];
-    if (sagas.length) fan = await fanCandidates(sagas, 'saga');
+    if (sagas.length) {
+      step(`Buscando el tema de la saga (${sagas[0]})`);
+      fan = await fanCandidates(sagas, 'saga');
+    }
   }
   if (fan[0]) log(`Deezer (sin BSO oficial): "${fan[0].title}" de ${fan[0].artist} [${{ fan: 'versión de fan', saga: 'tema de la saga', single: 'sencillo' }[fan[0].kind] || 'oficial'}] (de ${fan.length})`);
   return fan;
@@ -330,27 +356,32 @@ async function pickDeezer(game, names, { log, step, skipCurrent = false }) {
   let p = all[game.id];
   if (p && p.track && !skipCurrent) return p.track;
   // (v3: desde que se buscan también sencillos; los "no hay" anteriores se vuelven a mirar)
-  if (p && p.none && p.v === 3 && !skipCurrent && Date.now() - p.at < RETRY_NONE_MS) return null;
-  step('Buscando su música en Deezer');
-  const cands = await deezerCandidates(names, log);
+  if (p && p.none && p.v === 3 && !skipCurrent && Date.now() - p.at < RETRY_NONE_MS) return { none: true, at: p.at };
+  step('Buscando su banda sonora en Deezer');
+  const stats = { ok: 0, err: 0, last: null };
+  const cands = await searchStats.run(stats, () => deezerCandidates(names, log, step));
+  // algo falló por el camino: no se sabe si de verdad no hay, así que no se apunta
+  if (!cands.length && stats.err) throw stats.last || new Error('Deezer no respondió');
   if (!cands.length) {
     log(`tema de "${names[0]}": Deezer no tiene su banda sonora ni versiones de fans`);
     all[game.id] = { none: true, v: 3, at: Date.now() };
     savePicks();
-    return null;
+    return { none: true, at: Date.now(), fresh: true };
   }
   const skip = new Set((p && p.skip) || []);
   if (skipCurrent && p && p.track) skip.add(p.track.id);
   let next = cands.find((c) => !skip.has(c.id));
-  if (!next) { skip.clear(); next = cands[0]; } // ya se probaron todas: vuelta a empezar
+  let wrapped = false;
+  if (!next) { skip.clear(); next = cands[0]; wrapped = true; } // ya se probaron todas: vuelta a empezar
   const track = { id: next.id, title: next.title, artist: next.artist, album: next.album, link: next.link, kind: next.kind || 'official' };
   all[game.id] = { track, skip: [...skip], at: Date.now() };
   savePicks();
-  return track;
+  return { ...track, total: cands.length, wrapped, same: !!(p && p.track && p.track.id === track.id) };
 }
 
 /**
- * Devuelve { file } (archivo propio), { url, track } (Deezer) o null.
+ * Devuelve { file } (archivo propio), { file | url, track } (Deezer) o, si no hay,
+ * { status: 'none' | 'offline' | 'error', message }.
  *  game: { id, dir }   names: nombres del juego (el tuyo, el de la tienda…)
  *  download: false → no busca en internet (sólo lo ya elegido)
  */
@@ -365,13 +396,17 @@ async function getTheme(game, { override, names = [], download: online = true, n
     const file = savedFile(game.id, known.track.id);
     if (fs.existsSync(file)) return { file, track: known.track, source: 'deezer' };
   }
-  if (!online) return null;
+  if (!online) return { status: 'offline', message: 'sin conexión' };
   const key = `${game.id}:${next ? 'next' : ''}`;
   if (inflight.has(key)) return inflight.get(key);
   const job = (async () => {
     try {
       const track = await pickDeezer(game, names, { log, step, skipCurrent: next });
-      if (!track) return null;
+      if (!track || track.none) {
+        return { status: 'none', checkedAt: track && track.at, fresh: !!(track && track.fresh),
+          message: 'Deezer no tiene su banda sonora, ni sencillos, ni versiones de fans, ni el tema de la saga' };
+      }
+      step(`Descargando "${track.title}"`);
       try {
         const file = await saveTrack(game.id, track.id);
         if (file) return { file, track, source: 'deezer' };
@@ -379,10 +414,12 @@ async function getTheme(game, { override, names = [], download: online = true, n
         log(`tema de "${names[0]}": no se pudo guardar (${err.message}); suena desde internet`);
       }
       const url = await previewUrl(track.id);
-      return url ? { url, track, source: 'deezer' } : null;
+      return url ? { url, track, source: 'deezer' } : { status: 'error', message: 'Deezer no da el fragmento de esa canción' };
     } catch (err) {
       log(`tema de "${names[0]}": ${err.message}`);
-      return null;
+      return isOffline(err)
+        ? { status: 'offline', message: 'no hay conexión a internet (o Deezer no responde)' }
+        : { status: 'error', message: err.message };
     }
   })().finally(() => inflight.delete(key));
   inflight.set(key, job);
